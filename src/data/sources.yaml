@@ -1,0 +1,53 @@
+# External files, pinned to a commit or release and checked by sha256 on download.
+eval:
+  industryor:
+    url: https://raw.githubusercontent.com/microsoft/OptiGuide/3da334a48c68af9f82035d6dece9e952a46626a9/optimind/data/optimind_cleaned_classified_industryor.csv
+    sha256: fd80b3061e13edc040a7ff395f4f664fd761ad26b651e5dc8dcbbd7d3a48b427
+    version: OptiMind cleaned
+    license: MIT, evaluation use only (OptiGuide); upstream IndustryOR CC-BY-NC-4.0
+    downloaded: 2026-12-02
+    rows: 99
+  mamo_complexlp:
+    url: https://raw.githubusercontent.com/FreedomIntelligence/Mamo/0997d82e5ce7179d53473445211860e3812e10c6/data/optimization/Complex_LP/mamo_complex_lp_v1.0.1.jsonl
+    sha256: f687c0242a27627a022c40801926f7398dcc021fe0cf72c65c7f48c5f1a37c25
+    version: v1.0.1 errata, minus the incomplete statements its ERRATA.md lists
+    license: CC-BY-SA-4.0
+    downloaded: 2026-12-02
+    exclude_ids: [70, 117, 134, 146, 147, 149, 150, 151, 155, 160, 164, 170, 171, 173]
+    rows: 197
+  optmath_bench:
+    url: https://raw.githubusercontent.com/microsoft/OptiGuide/3da334a48c68af9f82035d6dece9e952a46626a9/optimind/data/optimind_cleaned_classified_optmath.csv
+    sha256: a03c8a92ee594b1eb62b10638c1902f9636940e052c17b5b8bcc00858eb2f515
+    version: OptiMind cleaned
+    license: MIT, evaluation use only (OptiGuide); upstream OptMATH Apache-2.0
+    downloaded: 2026-12-02
+    rows: 128
+  logior:
+    url: https://huggingface.co/datasets/LabMem012/LogiOR/resolve/53293354e70dfe6e9d05876d249075fe890828e5/logior.jsonl
+    sha256: 6bc3b4160ad236da239e226c99c557ba08e040b8e7b91632f176ed0022ccfe39
+    version: original, nonlinear problems removed
+    license: CC-BY-4.0
+    downloaded: 2026-12-02
+    exclude_problem_types: [NLP]
+    rows: 76
+  dcp_bench_open:
+    url: https://github.com/DCP-Bench/DCP-Bench-Open/releases/download/v0.3.0/dcp-bench-open.jsonl
+    sha256: bf4f50f435c03a5600194306937e37039cdfa2e002dfa1c6548cd815c8601385
+    version: release v0.3.0 (successor of CP-Bench)
+    license: Apache-2.0
+    downloaded: 2026-12-02
+    rows: 164
+  nl4opt:
+    url: https://raw.githubusercontent.com/Cardinal-Operations/SIRL/b329ff288e9240ecd41813fa41e7f003fd5ca47d/test_data/NL4OPT.jsonl
+    sha256: 7cf8e6fb097a57d9f647ab7b37d005656cbc6a89f6ba2978a52ed618bfbdb5df
+    version: SIRL filtered test set (sanity check only)
+    license: none stated
+    downloaded: 2026-12-02
+    rows: 245
+  mamo_easylp:
+    url: https://raw.githubusercontent.com/Cardinal-Operations/SIRL/b329ff288e9240ecd41813fa41e7f003fd5ca47d/test_data/MAMO_EasyLP_fixed.jsonl
+    sha256: 3704621599ff600216f810dd3b118b6ae86a69eb2afa7f386dbea88069657fb7
+    version: SIRL fixed (sanity check only)
+    license: none stated; upstream Mamo CC-BY-SA-4.0
+    downloaded: 2026-12-02
+    rows: 642

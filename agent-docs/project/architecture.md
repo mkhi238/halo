@@ -4,19 +4,22 @@ Map of the formulation project: post-train `google/gemma-4-26B-A4B-it` (track ft
 
 ## Code
 
-All project code lives in `formulation/` (Python and YAML only); nothing in `halo/` is edited.
+All project code lives in `src/` (Python and YAML only); nothing in `halo/` is edited.
 
-- `formulation/data/` — the data phase: builds and stores data, trains nothing.
+- `src/data/` — the data phase: builds and stores data, trains nothing.
   - `generator.py` (planned) — random instance data for each problem type.
   - `ground_truth.py` (planned) — true optimum of an instance from a real solver; MILP and CP reference models must agree (brute force on tiny instances).
   - `solve.py` (planned) — checker: feasibility and objective of a candidate's solution, pure Python, no solver.
   - `nebius.py` (planned) — Nebius Token Factory LLM calls (descriptions, formulations), retries, cost ledger, hard $ cap.
-  - `hub.py` (planned) — HuggingFace Hub I/O: pull external datasets and benchmarks into scratch, push ours to HF dataset repos.
+  - `store.py` — data root (`$FORMULATION_DATA_ROOT`, default `~/formulation-data`) and the DuckDB connection.
+  - `sources.py` — reads `sources.yaml`; downloads each file to `<data root>/raw/<name>/` and checks its sha256.
+  - `eval_benchmarks.py` — parses the eval benchmarks and loads the `eval` schema (`python -m src.data.eval_benchmarks`).
+  - `hub.py` (planned) — push our datasets to HF dataset repos.
   - `external.py` (planned) — convert and re-verify external datasets; keep an item only if our solve matches its stated answer.
   - `export.py` (planned) — sample the final train/eval mix from the database.
-  - `sources.yaml` (planned) — every external source: HF id or URL, license, download date, role (train or eval-only).
-- `formulation/evaluation/`, `inference/`, `sft/`, `grpo/`, `reward/`, `vllm/` (planned) — created only when their first file is needed.
-- `tests/cpu/formulation/` (planned) — CPU tests for `formulation/`.
+  - `sources.yaml` — every external file: pinned URL, sha256, version, license, download date, expected row count.
+- `src/models/`, `src/eval/` — empty for now; other folders are created only when needed.
+- `tests/cpu/src/` — CPU tests for `src/` (run on the host with `uv run --no-project`).
 
 ## Notes, skills, submission
 
@@ -31,6 +34,7 @@ All project code lives in `formulation/` (Python and YAML only); nothing in `hal
 
 ## Data storage
 
+- `eval` schema (built 2026-12-02, 1,551 rows): `industryor` 99, `mamo_complexlp` 197, `optmath_bench` 128, `logior` 76 (no NLP), `dcp_bench_open` 164, plus sanity checks `nl4opt` 245 (17 with no answer) and `mamo_easylp` 642. Columns: problem_id, source_row, description, answer, problem_type, description_sha256, raw; `dcp_bench_open` adds model, instances, example_instance, example_solution, decision_variables.
 - One DuckDB file, `formulation.duckdb`, at `$FORMULATION_DATA_ROOT` (scratch dir on a large disk, outside the repo). No data, checkpoints or files over 10 MB in git.
 - Datasets and eval benchmarks go to HuggingFace dataset repos, private until Mukund says to publish.
 - Schemas `milp`, `cp`, `maxsat`, each with three tables:
@@ -42,6 +46,6 @@ All project code lives in `formulation/` (Python and YAML only); nothing in `hal
 - Solvers: MILP HiGHS/SCIP, CP OR-Tools CP-SAT, MaxSAT PySAT RC2.
 - Pass: runs in the sandbox within its timeout, `solve.py` says feasible, and objective == true_optimum on all K=5 instances. A timeout is unverified, not failed.
 - Splits by problem_id; about 300 held-out eval problems.
-- Eval-only externals (never trained on; training deduped against them): IndustryOR, Mamo-Complex, OptMATH-Bench, CP-Bench, MaxSAT 300-instance set.
-- Training externals: OR-Instruct-3K, OptMATH-Train sample (MILP), Text2Zinc (CP).
+- Eval-only (never trained on; training deduped against them): the `eval` schema above. MaxSAT has no public eval yet.
+- Training externals: OptMATH-Train sample, ComplexOR minus its 11 DCP-Bench-Open items (MILP); Text2Zinc Hakank rows not in DCP-Bench-Open (CP, gated). MILP-Evolve as a problem-type source.
 - Constraint: the judged eval runs in the stock Halo image, which has only scipy (HiGHS via `scipy.optimize.milp`), no OR-Tools or PySAT.
