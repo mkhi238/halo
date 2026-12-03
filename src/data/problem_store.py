@@ -1,4 +1,4 @@
-"""Paradigm schemas (milp, cp, maxsat) of the project database: problems, instances and candidates."""
+"""Paradigm schemas (milp, cp, maxsat) of the project database: problems, instances, descriptions and candidates."""
 
 import json
 from typing import Literal, get_args
@@ -14,10 +14,21 @@ TABLES = {
     "problems": """
         problem_id VARCHAR PRIMARY KEY,
         family VARCHAR NOT NULL,
+        objective VARCHAR NOT NULL,
         constraints JSON NOT NULL,
         source VARCHAR NOT NULL,
-        description VARCHAR,
         split VARCHAR""",
+    "descriptions": """
+        problem_id VARCHAR NOT NULL,
+        variant INTEGER NOT NULL,
+        setting VARCHAR NOT NULL,
+        style VARCHAR NOT NULL,
+        model VARCHAR NOT NULL,
+        text VARCHAR NOT NULL,
+        tokens_in INTEGER,
+        tokens_out INTEGER,
+        cost_usd DOUBLE,
+        PRIMARY KEY (problem_id, variant)""",
     "instances": """
         instance_id VARCHAR PRIMARY KEY,
         problem_id VARCHAR NOT NULL,
@@ -28,9 +39,11 @@ TABLES = {
     "candidates": """
         candidate_id VARCHAR PRIMARY KEY,
         problem_id VARCHAR NOT NULL,
-        code VARCHAR NOT NULL,
+        variant INTEGER NOT NULL,
+        attempt INTEGER NOT NULL,
         model VARCHAR NOT NULL,
-        passed BOOLEAN,
+        code VARCHAR NOT NULL,
+        outcome VARCHAR NOT NULL,
         failure_reason VARCHAR,
         tokens_in INTEGER,
         tokens_out INTEGER,
@@ -49,8 +62,9 @@ def ensure_paradigm_schema(con: duckdb.DuckDBPyConnection, paradigm: Paradigm) -
 
 def _insert_problem(con: duckdb.DuckDBPyConnection, paradigm: Paradigm, problem_id: str, problem: Problem) -> None:
     con.execute(
-        f"INSERT INTO {paradigm}.problems (problem_id, family, constraints, source) VALUES (?, ?, ?, 'generated')",
-        [problem_id, problem.family, json.dumps(list(problem.constraints))],
+        f"INSERT INTO {paradigm}.problems (problem_id, family, objective, constraints, source)"
+        " VALUES (?, ?, ?, ?, 'generated')",
+        [problem_id, problem.family, problem.spec.objective, json.dumps(list(problem.spec.constraints))],
     )
     con.executemany(
         f"INSERT INTO {paradigm}.instances VALUES (?, ?, ?, ?, ?, ?)",

@@ -8,7 +8,7 @@ description: Run the formulation project's unit tests in tests/cpu/src/, all of 
 The tests run on the host, not in Docker. From the repo root, run this command with `<target>` from step 1 (`--no-project` keeps uv from building Halo; add a `--with` flag for each new third-party dependency of `src/`):
 
 ```bash
-uv run -q --no-project --python 3.12 --with pytest --with duckdb --with pyyaml --with numpy --with scipy --with ortools \
+uv run -q --no-project --python 3.12 --with pytest --with duckdb --with pyyaml --with numpy --with scipy --with ortools --with python-sat --with httpx \
   python -m pytest -p no:cacheprovider -q <target>
 ```
 

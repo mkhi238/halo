@@ -1,0 +1,70 @@
+# Hand-written MaxSAT examples on problems outside the generated families; each is checked by a test.
+- description: |
+    A network is split into two halves to test a new protocol. Every node goes to side 0 or side 1. Each link
+    [u, v, w] in `links` carries traffic w, and traffic counts as tested when its two ends are on different
+    sides. Nodes listed in `pinned_zero` must be on side 0. Split the nodes to test as much traffic as possible.
+
+    Data: `n_nodes`, `links` (list of [u, v, w]), `pinned_zero` (list of nodes).
+  solution_format: 'return the solution as {"side": [0 or 1 for each node]}'
+  data: {"n_nodes": 4, "links": [[0, 1, 3], [1, 2, 2], [2, 3, 4], [0, 3, 1]], "pinned_zero": [0]}
+  expected: {"status": "optimal", "objective": 10}
+  answer: |
+    <PARADIGM>MAXSAT</PARADIGM>
+    <MODEL>
+    from pysat.examples.rc2 import RC2
+    from pysat.formula import WCNF
+
+
+    def solve(data):
+        n = data["n_nodes"]
+        side = lambda v: v + 1  # literal true means side 1
+        wcnf = WCNF()
+        for v in data["pinned_zero"]:
+            wcnf.append([-side(v)])
+        for u, v, w in data["links"]:
+            # the link is cut when u and v differ: (u or v) and (not u or not v)
+            wcnf.append([side(u), side(v)], weight=w)
+            wcnf.append([-side(u), -side(v)], weight=w)
+        with RC2(wcnf) as rc2:
+            model = rc2.compute()
+            if model is None:
+                return {"status": "infeasible", "objective": None, "solution": None}
+            # each link loses weight w exactly once when uncut, so cut weight = total - cost
+            total = sum(w for _, _, w in data["links"])
+            assignment = [1 if model[v] > 0 else 0 for v in range(n)]
+            return {"status": "optimal", "objective": total - rc2.cost, "solution": {"side": assignment}}
+    </MODEL>
+- description: |
+    A product team chooses which features ship in the next release. Feature f is worth `value[f]` to customers.
+    Some features cannot ship together: every pair [f, g] in `clash` must not both ship. Every feature in
+    `mandatory` must ship. Choose the features that ship to maximize the total value.
+
+    Data: `n_features`, `value[f]`, `clash` (list of [f, g]), `mandatory` (list of features).
+  solution_format: 'return the solution as {"ship": [indices of shipped features in increasing order]}'
+  data: {"n_features": 4, "value": [5, 4, 3, 6], "clash": [[0, 1], [1, 3], [2, 3]], "mandatory": [2]}
+  expected: {"status": "optimal", "objective": 8}
+  answer: |
+    <PARADIGM>MAXSAT</PARADIGM>
+    <MODEL>
+    from pysat.examples.rc2 import RC2
+    from pysat.formula import WCNF
+
+
+    def solve(data):
+        n = data["n_features"]
+        ship = lambda f: f + 1
+        wcnf = WCNF()
+        for f, g in data["clash"]:
+            wcnf.append([-ship(f), -ship(g)])
+        for f in data["mandatory"]:
+            wcnf.append([ship(f)])
+        for f in range(n):
+            # losing value[f] when feature f does not ship
+            wcnf.append([ship(f)], weight=data["value"][f])
+        with RC2(wcnf) as rc2:
+            model = rc2.compute()
+            if model is None:
+                return {"status": "infeasible", "objective": None, "solution": None}
+            shipped = [f for f in range(n) if model[f] > 0]
+            return {"status": "optimal", "objective": sum(data["value"]) - rc2.cost, "solution": {"ship": shipped}}
+    </MODEL>

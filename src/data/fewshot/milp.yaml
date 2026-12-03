@@ -1,0 +1,77 @@
+# Hand-written MILP examples on problems outside the generated families; each is checked by a test.
+- description: |
+    A feed mill mixes bags of ingredients into one batch. Ingredient i costs `cost[i]` per bag and at most
+    `max_bags[i]` bags of it are in stock. Each bag of ingredient i adds `nutrient[i][n]` units of nutrient n,
+    and the batch needs at least `need[n]` units of every nutrient n. Bags cannot be split.
+    Choose how many bags of each ingredient to use so that the batch costs as little as possible.
+
+    Data: `cost[i]`, `max_bags[i]`, `nutrient[i][n]`, `need[n]`.
+  solution_format: 'return the solution as {"bags": [number of bags of each ingredient]}'
+  data: {"cost": [4, 3, 6], "max_bags": [5, 5, 5], "nutrient": [[2, 1], [1, 1], [3, 4]], "need": [8, 6]}
+  expected: {"status": "optimal", "objective": 16}
+  answer: |
+    <PARADIGM>MILP</PARADIGM>
+    <MODEL>
+    import numpy as np
+    from scipy.optimize import Bounds, LinearConstraint, milp
+
+
+    def solve(data):
+        cost = np.array(data["cost"], dtype=float)
+        nutrient = np.array(data["nutrient"], dtype=float)
+        n_items = len(cost)
+        # sum_i nutrient[i][n] * bags[i] >= need[n] for every nutrient n
+        coverage = LinearConstraint(nutrient.T, lb=np.array(data["need"], dtype=float), ub=np.inf)
+        result = milp(
+            cost,
+            constraints=[coverage],
+            integrality=np.ones(n_items),
+            bounds=Bounds(np.zeros(n_items), np.array(data["max_bags"], dtype=float)),
+        )
+        if result.status == 2:
+            return {"status": "infeasible", "objective": None, "solution": None}
+        bags = [int(round(v)) for v in result.x]
+        return {"status": "optimal", "objective": round(result.fun), "solution": {"bags": bags}}
+    </MODEL>
+- description: |
+    A city picks community projects to fund. Project p delivers benefit `benefit[p]` and costs `price[p]`;
+    the total price of the funded projects may not exceed `budget`. Some projects only make sense together:
+    for every pair [p, q] in `requires`, project p may be funded only if project q is funded too.
+    Fund the set of projects with the largest total benefit.
+
+    Data: `benefit[p]`, `price[p]`, `budget`, `requires` (list of [p, q] pairs).
+  solution_format: 'return the solution as {"funded": [indices of funded projects in increasing order]}'
+  data: {"benefit": [9, 5, 7, 4], "price": [6, 3, 5, 2], "budget": 10, "requires": [[0, 1], [2, 3]]}
+  expected: {"status": "optimal", "objective": 16}
+  answer: |
+    <PARADIGM>MILP</PARADIGM>
+    <MODEL>
+    import numpy as np
+    from scipy.optimize import Bounds, LinearConstraint, milp
+
+
+    def solve(data):
+        benefit = np.array(data["benefit"], dtype=float)
+        n = len(benefit)
+        rows, lower, upper = [], [], []
+        rows.append(np.array(data["price"], dtype=float))
+        lower.append(-np.inf)
+        upper.append(data["budget"])
+        for p, q in data["requires"]:
+            # fund[p] <= fund[q]
+            row = np.zeros(n)
+            row[p], row[q] = 1, -1
+            rows.append(row)
+            lower.append(-np.inf)
+            upper.append(0)
+        result = milp(
+            -benefit,
+            constraints=[LinearConstraint(np.array(rows), lower, upper)],
+            integrality=np.ones(n),
+            bounds=Bounds(np.zeros(n), np.ones(n)),
+        )
+        if result.status == 2:
+            return {"status": "infeasible", "objective": None, "solution": None}
+        funded = [p for p in range(n) if result.x[p] > 0.5]
+        return {"status": "optimal", "objective": round(-result.fun), "solution": {"funded": funded}}
+    </MODEL>

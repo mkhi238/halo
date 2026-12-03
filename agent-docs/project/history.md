@@ -8,7 +8,7 @@ Sections hold current state; the log at the bottom is append-only, newest first.
 - `setup.sh` repointed `origin` to halo-private (setup.sh line 292), which is why the clone pushes there.
 - Read `AGENTS.md` then `CLAUDE.md` each session. Setup checks passed on 2026-12-02.
 - `CLAUDE.local.md` = Mukund's project brief (excluded via `.git/info/exclude`).
-- `.env` in `~/halo` (gitignored, chmod 600) holds `NEBIUS_API_KEY`. Never print or commit it.
+- `.env` in `~/halo` (gitignored, chmod 600) holds `NEBIUS_API_KEY` and `MISTRAL_API_KEY`. Never print or commit it.
 
 ## Competition state
 - Acknowledgment recorded (@mkhi238, 2026-12-02) and track `ft-gemma` set: commit ed07a103 on `work`.
@@ -21,9 +21,11 @@ Sections hold current state; the log at the bottom is append-only, newest first.
 - Offline GRPO chosen over online: scoring runs on the host with any solver, timed-out samples are simply dropped from their group, no rollout server.
 - Trained model: `google/gemma-4-26B-A4B-it`.
 - Data phase spec: Mukund's DATA_INSTRUCTIONS (summarized in `architecture.md`). Targets (kept, verified): 2,500 MILP, 2,500 CP, 1,000 MaxSAT. Planned split: MILP ~1,750 external + ~750 synthetic; CP ~300 external (Text2Zinc) + ~2,200 synthetic; MaxSAT 1,000 synthetic + ~100 held out for eval.
-- LLM roles: a Mistral model writes descriptions (Mistral credits, to save Nebius spend; model not yet chosen); DeepSeek V4.1 Flash on Nebius writes formulations; DeepSeek-V4-Pro only for MaxSAT if Flash passes <15% (Nebius availability unverified). Nebius hard cap $100, stop and report at $80.
+- LLM roles: `mistral-small-latest` writes descriptions (2 rewordings per problem); `deepseek-ai/DeepSeek-V4.1-Flash-1017` on Nebius writes formulations, thinking off (`chat_template_kwargs: {thinking: false}`; with thinking on, output hit max_tokens and the code was cut off). DeepSeek-V4-Pro-0813 (available on Nebius) only for MaxSAT if Flash passes <15%. Each provider: stop $80, cap $100.
 - Stop points for Mukund: (1) generator/ground_truth/solve working for assignment with tests; (2) after a ~100-candidates-per-paradigm paid pilot; (3) before any spend above $80.
-- Nebius price (third-party, unverified): $0.30 in / $1.20 out per 1M tokens; estimate ~$45–55 total.
+- Prices (verified 2026-12-02, per 1M tokens): Mistral Small $0.15/$0.60; DeepSeek V4.1 Flash $0.30/$1.20.
+- Pilot yield (assignment): MILP 54/60 rewordings passed, CP 32/34; ~$0.002 per kept example (description + formulation). 10K kept examples ≈ $20, so >6,000 is within budget.
+- Families: assignment (stable); production_planning, knapsack, set_cover written by an agent, still being fixed (production_planning and set_cover binding tests failing, MILP/CP disagreement under debug).
 - Prior work: OptiMind (Microsoft; gpt-oss-20b, SFT on cleaned OR-Instruct/OptMATH, MILP/GurobiPy only). Goes in `builds_on` if reused.
 
 ## Layout
@@ -33,18 +35,19 @@ Sections hold current state; the log at the bottom is append-only, newest first.
 - `sources.yaml` in `src/data/` replaces the draft's `MANIFEST.md` (CLAUDE.md allows markdown only in the doc trees).
 
 ## Compute
-- Credits (competition page): Modal $200 ≈ 32 B200-hours (B200 ≈ $6.25/h, H100 ≈ $3.95/h); HF 150 credits (Jobs, up to H200); Nebius Token Factory (amount unknown); OpenRouter/OpenAI/Mistral/Meta credits also available for data generation (amounts unknown). Set Modal workspace budget; shut down idle GPUs.
+- Credits (competition page): Modal $200 ≈ 32 B200-hours (B200 ≈ $6.25/h, H100 ≈ $3.95/h); HF 150 credits (Jobs, up to H200); Nebius Token Factory $100; Mistral $100 (pay-as-you-go API credits); OpenRouter/OpenAI/Meta credits also available (amounts unknown). Set Modal workspace budget; shut down idle GPUs.
 - Throughput reference (agent-docs/models/gemma4.md): Gemma 4 26B-A4B full SFT, EP2 on 2× B300, ~15K tok/s.
 - Local GPU: RTX 2060 6 GB, can't run Halo. All GPU stages on Modal B200 (mostly 1–2 GPUs), image `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` (`human-docs/modal.md`). Estimate for SFT + GRPO + evals + debugging: ~13–17 of 32 B200-hours (unverified).
 - Stock eval image has only scipy (HiGHS via `scipy.optimize.milp`), no OR-Tools or PySAT. The judged eval must run with no installs.
 - Host: `uv` installed, python 3.14; run host scripts with `uv run --no-project --python 3.12 --with ...`. `hf` logged in as mkhi238 (write scope unverified). Modal CLI installed, not yet logged in.
 
 ## Next
-1. Constraint diversity: widen each family's optional-constraint menu and objective variants so problems are at least as varied as the eval benchmarks; reweight away from problems with no optional constraint.
-2. Description step: structured summary per problem → Mistral writes English (varied setting, style, phrasing, number placement), 2–3 rewordings per problem.
-3. LLM clients: Mistral (descriptions) and Nebius (formulations), with a cost ledger and $ cap; check the models exist and their prices.
-4. Remaining problem families following the assignment pattern; then the paid pilot (stop point 2).
-5. Modal smoke and sft/grpo folders wait until training is near.
+1. Check the assignment run (500 problems × 2 rewordings, MILP then CP, seed 1000; log `~/formulation-data/logs/assignment-run1.log`): pass rate, cost.
+2. Review the families agent's production_planning, knapsack, set_cover; tests green; then commit all `src/` + tests (not the gemma4 example yaml) and push.
+3. Run those families at scale in MILP and CP, with different seeds per paradigm so only part of the problems overlap.
+4. MaxSAT: pick specs that fit (binary choice families), pilot, then scale.
+5. More families (scheduling, transportation/min-cost flow, facility location, bin packing, TSP, blending/diet, coloring, timetabling); external data ingestion deduped against `eval`; eval harness.
+6. Modal smoke and sft/grpo folders wait until training is near.
 
 ## Claude's standing responsibilities
 - Before the first Modal run: claim/confirm Modal credits and set a workspace budget; shut down idle GPUs.
@@ -60,6 +63,12 @@ Sections hold current state; the log at the bottom is append-only, newest first.
 - Code comments minimal: at most one line at the top of a function. No over-explaining, no "workaround" or excuse comments. Avoid workarounds unless absolutely necessary; if one is needed, leave the code uncommented and record it in this file's Log.
 
 ## Log (newest first)
+- 2026-12-03 — Launched the assignment run at scale: 500 problems × 2 rewordings, MILP then CP, same seed 1000 in both (identical problems, so cross-paradigm pairs). Est. $4–5.
+- 2026-12-03 — Pilots: MILP 30 assignment problems → 54/60 rewordings passed; CP 20 problems → 32/34. Spend to date: Nebius $0.19, Mistral $0.04.
+- 2026-12-03 — Description fixes: choice-index definition is its own rule; shared rules say "choice indices"; descriptions missing the index formulas (e.g. `i // n_tasks`) are rejected; retries fill only missing rewordings (fixed a primary-key clash). Why: Mistral turned choice-index pairs into task pairs.
+- 2026-12-03 — Turned off DeepSeek V4.1 Flash thinking via a per-model `request` field in `llm_providers.yaml`. Why: hidden reasoning used the 2,500-token budget and cut the code off; first pilot was 2/6, after the fixes 7/10.
+- 2026-12-02 — Built the pipeline: `describe.py` (Mistral), `formulate.py` (Nebius, one repair attempt), `solve.py` (sandboxed scoring), `llm.py` (spend ledger), `fewshot/` examples, `shared.py` constraint library; agent adding production_planning, knapsack, set_cover.
+- 2026-12-02 — Families widened to match benchmark classes (IndustryOR: production planning/lot-sizing, profit max, knapsack, transportation…; OptMATH-Bench: job shop, min-cost flow, facility location…). Shared constraint library across families (logic, fixed charge, budget, ratio, balance, precedence, piecewise cost) and several single objectives per family. Goal: data generation running tonight.
 - 2026-12-02 — Decided a Mistral model writes problem descriptions. Why: Mistral credits, saves Nebius spend.
 - 2026-12-02 — Added the `/tests` skill; tests mirror `src/` packages under `tests/cpu/src/`.
 - 2026-12-02 — Pushed 49fafb89 (eval schema) to origin/work.

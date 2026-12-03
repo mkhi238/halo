@@ -1,0 +1,43 @@
+# OpenAI-compatible chat providers for data generation. Prices are USD per 1M tokens, checked 2026-12-02.
+# stop_usd: no new call starts if it could pass this; cap_usd: hard ceiling, retries included.
+# request: extra fields merged into every chat request for that model.
+
+mistral:
+  base_url: https://api.mistral.ai/v1
+  key_env: MISTRAL_API_KEY
+  stop_usd: 80
+  cap_usd: 100
+  models:
+    # Mistral Small 4 (mistral-small-2603); https://docs.mistral.ai/models/mistral-small-4-0-26-03
+    mistral-small-latest:
+      input_usd_per_1m: 0.15
+      output_usd_per_1m: 0.60
+      price_verified: true
+    # Mistral Medium 3.5, deprecated 2026-10-31; no price on docs.mistral.ai/inference/pricing
+    mistral-medium-latest:
+      input_usd_per_1m: 1.50
+      output_usd_per_1m: 7.50
+      price_verified: false
+
+nebius:
+  base_url: https://api.tokenfactory.nebius.com/v1
+  key_env: NEBIUS_API_KEY
+  stop_usd: 80
+  cap_usd: 100
+  models:
+    # https://nebius.com/models/deepseek-ai/DeepSeek-V4.1-Flash-1017
+    deepseek-ai/DeepSeek-V4.1-Flash-1017:
+      input_usd_per_1m: 0.30
+      output_usd_per_1m: 1.20
+      price_verified: true
+      request: {chat_template_kwargs: {thinking: false}}
+    # https://nebius.com/models/deepseek-ai/DeepSeek-V4-Pro-0813
+    deepseek-ai/DeepSeek-V4-Pro-0813:
+      input_usd_per_1m: 1.32
+      output_usd_per_1m: 3.96
+      price_verified: true
+    # https://nebius.com/services/token-factory/models/glm-models-inference
+    zai-org/GLM-5.3-Flash:
+      input_usd_per_1m: 0.15
+      output_usd_per_1m: 0.50
+      price_verified: true

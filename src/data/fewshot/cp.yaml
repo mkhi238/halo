@@ -1,0 +1,78 @@
+# Hand-written CP examples on problems outside the generated families; each is checked by a test.
+- description: |
+    A print shop runs jobs one at a time on a single press. Job j takes `duration[j]` hours and cannot start
+    before hour `release[j]`. Jobs may not overlap and cannot be interrupted. Schedule the jobs so the last
+    one finishes as early as possible.
+
+    Data: `duration[j]`, `release[j]`.
+  solution_format: 'return the solution as {"start": [start hour of each job]}'
+  data: {"duration": [3, 2, 4], "release": [0, 1, 6]}
+  expected: {"status": "optimal", "objective": 10}
+  answer: |
+    <PARADIGM>CP</PARADIGM>
+    <MODEL>
+    from ortools.sat.python import cp_model
+
+
+    def solve(data):
+        duration, release = data["duration"], data["release"]
+        horizon = max(release) + sum(duration)
+        model = cp_model.CpModel()
+        start = [model.NewIntVar(release[j], horizon, f"start_{j}") for j in range(len(duration))]
+        intervals = [
+            model.NewIntervalVar(start[j], duration[j], start[j] + duration[j], f"job_{j}")
+            for j in range(len(duration))
+        ]
+        model.AddNoOverlap(intervals)
+        makespan = model.NewIntVar(0, horizon, "makespan")
+        for j in range(len(duration)):
+            model.Add(makespan >= start[j] + duration[j])
+        model.Minimize(makespan)
+        solver = cp_model.CpSolver()
+        status = solver.Solve(model)
+        if status == cp_model.INFEASIBLE:
+            return {"status": "infeasible", "objective": None, "solution": None}
+        return {
+            "status": "optimal",
+            "objective": round(solver.ObjectiveValue()),
+            "solution": {"start": [solver.Value(s) for s in start]},
+        }
+    </MODEL>
+- description: |
+    A regulator assigns broadcast channels 1 to `max_channel` to radio stations. Every station gets one channel
+    and no two stations share a channel. Stations that are close to each other, the pairs [i, j] in
+    `neighbors`, need channels at least `gap` apart. Use as low a highest channel as possible.
+
+    Data: `n_stations`, `max_channel`, `neighbors` (list of [i, j] pairs), `gap`.
+  solution_format: 'return the solution as {"channel": [channel of each station]}'
+  data: {"n_stations": 4, "max_channel": 10, "neighbors": [[0, 1], [1, 2], [2, 3]], "gap": 2}
+  expected: {"status": "optimal", "objective": 4}
+  answer: |
+    <PARADIGM>CP</PARADIGM>
+    <MODEL>
+    from ortools.sat.python import cp_model
+
+
+    def solve(data):
+        n, top, gap = data["n_stations"], data["max_channel"], data["gap"]
+        model = cp_model.CpModel()
+        channel = [model.NewIntVar(1, top, f"channel_{s}") for s in range(n)]
+        model.AddAllDifferent(channel)
+        for i, j in data["neighbors"]:
+            # |channel[i] - channel[j]| >= gap
+            distance = model.NewIntVar(0, top, f"distance_{i}_{j}")
+            model.AddAbsEquality(distance, channel[i] - channel[j])
+            model.Add(distance >= gap)
+        highest = model.NewIntVar(1, top, "highest")
+        model.AddMaxEquality(highest, channel)
+        model.Minimize(highest)
+        solver = cp_model.CpSolver()
+        status = solver.Solve(model)
+        if status == cp_model.INFEASIBLE:
+            return {"status": "infeasible", "objective": None, "solution": None}
+        return {
+            "status": "optimal",
+            "objective": round(solver.ObjectiveValue()),
+            "solution": {"channel": [solver.Value(c) for c in channel]},
+        }
+    </MODEL>
