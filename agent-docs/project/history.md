@@ -20,28 +20,39 @@ Sections hold current state; the log at the bottom is append-only, newest first.
 - SFT → offline GRPO with solver-checked rewards, writing formulations in MILP, CP and MaxSAT.
 - Offline GRPO chosen over online: scoring runs on the host with any solver, timed-out samples are simply dropped from their group, no rollout server.
 - Trained model: `google/gemma-4-26B-A4B-it`.
-- Data phase spec: Mukund's DATA_INSTRUCTIONS (summarized in `architecture.md`). Targets (kept, verified): 2,500 MILP, 2,500 CP, 1,000 MaxSAT. Start with the assignment problem type.
-- Nebius models: DeepSeek V4.1 Flash for formulations, GLM-5.3-Flash for descriptions, DeepSeek-V4-Pro only for MaxSAT if Flash passes <15% (availability on Nebius unverified). Hard cap $100, stop and report at $80.
+- Data phase spec: Mukund's DATA_INSTRUCTIONS (summarized in `architecture.md`). Targets (kept, verified): 2,500 MILP, 2,500 CP, 1,000 MaxSAT. Planned split: MILP ~1,750 external + ~750 synthetic; CP ~300 external (Text2Zinc) + ~2,200 synthetic; MaxSAT 1,000 synthetic + ~100 held out for eval.
+- LLM roles: a Mistral model writes descriptions (Mistral credits, to save Nebius spend; model not yet chosen); DeepSeek V4.1 Flash on Nebius writes formulations; DeepSeek-V4-Pro only for MaxSAT if Flash passes <15% (Nebius availability unverified). Nebius hard cap $100, stop and report at $80.
 - Stop points for Mukund: (1) generator/ground_truth/solve working for assignment with tests; (2) after a ~100-candidates-per-paradigm paid pilot; (3) before any spend above $80.
 - Nebius price (third-party, unverified): $0.30 in / $1.20 out per 1M tokens; estimate ~$45–55 total.
 - Prior work: OptiMind (Microsoft; gpt-oss-20b, SFT on cleaned OR-Instruct/OptMATH, MILP/GurobiPy only). Goes in `builds_on` if reused.
 
 ## Layout
 - File map: `agent-docs/project/architecture.md` (kept current by `/update`).
-- Code in `~/halo/src/`, Python/YAML only. Folders are made only when their first file is needed (`data/` first). Tests in `tests/cpu/formulation/`. No edits to `halo/`.
+- Code in `~/halo/src/`, Python/YAML only. Folders are made only when their first file is needed (`data/` first). Tests in `tests/cpu/src/<package>/`. No edits to `halo/`.
 - DuckDB (`formulation.duckdb`) lives outside the repo at `$FORMULATION_DATA_ROOT` (proposed `~/formulation-data`; `/` has 895 GB free). Datasets and eval benchmarks go to HF dataset repos. No data or files over 10 MB in git.
 - `sources.yaml` in `src/data/` replaces the draft's `MANIFEST.md` (CLAUDE.md allows markdown only in the doc trees).
 
 ## Compute
-- Local GPU: RTX 2060 6 GB, can't run Halo. All GPU stages on Modal, 8× B200, image `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` (`human-docs/modal.md`).
+- Credits (competition page): Modal $200 ≈ 32 B200-hours (B200 ≈ $6.25/h, H100 ≈ $3.95/h); HF 150 credits (Jobs, up to H200); Nebius Token Factory (amount unknown); OpenRouter/OpenAI/Mistral/Meta credits also available for data generation (amounts unknown). Set Modal workspace budget; shut down idle GPUs.
+- Throughput reference (agent-docs/models/gemma4.md): Gemma 4 26B-A4B full SFT, EP2 on 2× B300, ~15K tok/s.
+- Local GPU: RTX 2060 6 GB, can't run Halo. All GPU stages on Modal B200 (mostly 1–2 GPUs), image `public.ecr.aws/whitecircle/halo:blackwell-1.3.0` (`human-docs/modal.md`). Estimate for SFT + GRPO + evals + debugging: ~13–17 of 32 B200-hours (unverified).
 - Stock eval image has only scipy (HiGHS via `scipy.optimize.milp`), no OR-Tools or PySAT. The judged eval must run with no installs.
-- Host: `uv` installed, python 3.14; run host scripts with `uv run --python 3.12 --with ...`. `hf` logged in as mkhi238. Modal CLI installed, not yet logged in.
+- Host: `uv` installed, python 3.14; run host scripts with `uv run --no-project --python 3.12 --with ...`. `hf` logged in as mkhi238 (write scope unverified). Modal CLI installed, not yet logged in.
 
 ## Next
-1. Plan the synthetic data: about 750 MILP, 2,200 CP, 1,000 MaxSAT (+~100 MaxSAT held out for eval).
-2. Assignment problem: random data generator, exact solver and solution checker, with tests (stop point 1).
-3. `nebius.py`: client, cost ledger, $ cap; check the three models exist on Token Factory.
-4. Modal smoke and sft/grpo folders wait until training is near.
+1. Constraint diversity: widen each family's optional-constraint menu and objective variants so problems are at least as varied as the eval benchmarks; reweight away from problems with no optional constraint.
+2. Description step: structured summary per problem → Mistral writes English (varied setting, style, phrasing, number placement), 2–3 rewordings per problem.
+3. LLM clients: Mistral (descriptions) and Nebius (formulations), with a cost ledger and $ cap; check the models exist and their prices.
+4. Remaining problem families following the assignment pattern; then the paid pilot (stop point 2).
+5. Modal smoke and sft/grpo folders wait until training is near.
+
+## Claude's standing responsibilities
+- Before the first Modal run: claim/confirm Modal credits and set a workspace budget; shut down idle GPUs.
+- Never commit Mukund's edit to `examples/grpo/offline/gemma4/offline-grpo-gemma4-26b-a4b-gsm8k.yaml` (Halo example files stay unchanged).
+
+## For the writeup
+- Measure wording diversity (n-gram overlap and embedding similarity) of our training descriptions vs. the eval benchmarks and vs. OptMATH-Train/OR-Instruct. No published paper reports this.
+- Run a measured overlap (contamination) audit between training sets and eval benchmarks; none has been published.
 
 ## Working style
 - Short answers; answer exactly what is asked; don't flood with info.
@@ -49,6 +60,12 @@ Sections hold current state; the log at the bottom is append-only, newest first.
 - Code comments minimal: at most one line at the top of a function. No over-explaining, no "workaround" or excuse comments. Avoid workarounds unless absolutely necessary; if one is needed, leave the code uncommented and record it in this file's Log.
 
 ## Log (newest first)
+- 2026-12-02 — Decided a Mistral model writes problem descriptions. Why: Mistral credits, saves Nebius spend.
+- 2026-12-02 — Added the `/tests` skill; tests mirror `src/` packages under `tests/cpu/src/`.
+- 2026-12-02 — Pushed 49fafb89 (eval schema) to origin/work.
+- 2026-12-02 — Assignment family, ground truth, generator and paradigm schemas built; 32 tests pass. Pilot: 20 problems in 16 s, 7% infeasible instances. Fixed two CP bugs the tests caught (float objective truncated; empty domain when all agents forbidden).
+- 2026-12-02 — Mistral credits available (amount unknown); candidate extra description writer for wording variety.
+- 2026-12-02 — Synthetic data decisions: reverse generation (code formulation first, LLM writes text), varied wording per problem, 2–3 rewordings per problem, mix in outside data. Why: ORLM/OptMATH/ReSocratic/Step-Opt practice; OptiMind shows data quality matters most.
 - 2026-12-02 — Built `~/formulation-data/formulation.duckdb` with the `eval` schema (7 tables, 1,551 rows) from pinned files; 9 CPU tests pass. Chose cleaned versions: OptiMind (IndustryOR, OptMATH), Mamo v1.0.1 errata, DCP-Bench-Open v0.3.0 replacing CP-Bench, LogiOR without NLP. Research report: session scratchpad `reports/Optimization formulation eval benchmarks.md`.
 - 2026-12-02 — Host scripts in `~/halo` need `uv run --no-project` (otherwise uv tries to build Halo and fails).
 - 2026-12-02 — Code folder is `src/` (created), not `formulation/`. Why: Mukund's call.

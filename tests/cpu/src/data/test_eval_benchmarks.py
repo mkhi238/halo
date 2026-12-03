@@ -7,11 +7,31 @@ import pytest
 from src.data import eval_benchmarks
 from src.data.eval_benchmarks import PARSERS, build_eval_schema, parse_benchmark
 from src.data.sources import fetch, load_sources
+from src.data.store import connect, data_root
 
 
 def _write_jsonl(path, records):
     path.write_text("\n".join(json.dumps(r) for r in records) + "\n")
     return path
+
+
+def test_data_root_reads_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORMULATION_DATA_ROOT", str(tmp_path / "root"))
+    assert data_root() == tmp_path / "root"
+
+
+def test_connect_creates_the_database_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("FORMULATION_DATA_ROOT", str(tmp_path / "root"))
+    con = connect()
+    con.execute("CREATE TABLE t (x INTEGER)")
+    con.close()
+    assert (tmp_path / "root" / "formulation.duckdb").is_file()
+
+
+def test_load_sources_returns_the_eval_group():
+    sources = load_sources("eval")
+    assert {"industryor", "nl4opt", "dcp_bench_open"} <= set(sources)
+    assert all({"url", "sha256", "rows"} <= set(entry) for entry in sources.values())
 
 
 def test_every_eval_source_has_a_parser():

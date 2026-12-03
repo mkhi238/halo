@@ -12,4 +12,3 @@ Top of each section = highest priority. Move items to Done with the date.
 - [ ]
 
 ## Done
-<!-- - [x] 2026-12-02 — item -->

@@ -144,11 +144,15 @@ def build_eval_schema(con: duckdb.DuckDBPyConnection) -> dict[str, int]:
     """Fetch, parse and load every eval benchmark in one transaction; returns rows per table."""
     sources = load_sources("eval")
     parsed = {name: parse_benchmark(name, fetch(name, source), source) for name, source in sources.items()}
-    con.execute("BEGIN")
-    con.execute("CREATE SCHEMA IF NOT EXISTS eval")
-    for name, rows in parsed.items():
-        _write_table(con, name, rows)
-    con.execute("COMMIT")
+    con.begin()
+    try:
+        con.execute("CREATE SCHEMA IF NOT EXISTS eval")
+        for name, rows in parsed.items():
+            _write_table(con, name, rows)
+    except Exception:
+        con.rollback()
+        raise
+    con.commit()
     return {name: len(rows) for name, rows in parsed.items()}
 
 

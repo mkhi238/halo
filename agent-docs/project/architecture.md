@@ -7,10 +7,13 @@ Map of the formulation project: post-train `google/gemma-4-26B-A4B-it` (track ft
 All project code lives in `src/` (Python and YAML only); nothing in `halo/` is edited.
 
 - `src/data/` — the data phase: builds and stores data, trains nothing.
-  - `generator.py` (planned) — random instance data for each problem type.
-  - `ground_truth.py` (planned) — true optimum of an instance from a real solver; MILP and CP reference models must agree (brute force on tiny instances).
-  - `solve.py` (planned) — checker: feasibility and objective of a candidate's solution, pure Python, no solver.
-  - `nebius.py` (planned) — Nebius Token Factory LLM calls (descriptions, formulations), retries, cost ledger, hard $ cap.
+  - `families/` — one module per problem family; `base.py` is the abstract family (sample, MILP and CP reference models, brute force, checker) plus the Result/Instance/Problem types; `assignment.py` is generalized assignment with optional capacity, max_tasks, conflicts, together, forbidden. `__init__.py` holds the `FAMILIES` registry.
+  - `generator.py` — samples a problem (active constraints + 5 solved instances, ~10% infeasible, every constraint binding) and writes it to a paradigm schema (`python -m src.data.generator --family assignment --paradigm milp --count N --seed S`).
+  - `ground_truth.py` — exact result of an instance; MILP and CP reference models must agree, brute force where small, and the checker must accept the reference solution.
+  - `problem_store.py` — creates the `milp`/`cp`/`maxsat` schemas and writes generated problems and instances.
+  - `solve.py` (planned) — runs a candidate formulation in a sandbox and scores it with the family checker.
+  - `nebius.py` (planned) — Nebius Token Factory calls for formulations, retries, cost ledger, hard $ cap.
+  - `mistral.py` (planned) — Mistral calls for problem descriptions, with the same ledger.
   - `store.py` — data root (`$FORMULATION_DATA_ROOT`, default `~/formulation-data`) and the DuckDB connection.
   - `sources.py` — reads `sources.yaml`; downloads each file to `<data root>/raw/<name>/` and checks its sha256.
   - `eval_benchmarks.py` — parses the eval benchmarks and loads the `eval` schema (`python -m src.data.eval_benchmarks`).
@@ -19,7 +22,10 @@ All project code lives in `src/` (Python and YAML only); nothing in `halo/` is e
   - `export.py` (planned) — sample the final train/eval mix from the database.
   - `sources.yaml` — every external file: pinned URL, sha256, version, license, download date, expected row count.
 - `src/models/`, `src/eval/` — empty for now; other folders are created only when needed.
-- `tests/cpu/src/` — CPU tests for `src/` (run on the host with `uv run --no-project`).
+- `tests/cpu/src/` — CPU tests for `src/`, one folder per package (run on the host with `/tests`).
+  - `data/test_eval_benchmarks.py` — tests for `store.py`, `sources.py` and `eval_benchmarks.py`.
+  - `data/test_ground_truth.py`, `data/test_generator.py`, `data/test_problem_store.py` — tests for those modules.
+  - `data/families/test_assignment.py` — checker per constraint; MILP = CP = brute force on every constraint subset.
 
 ## Notes, skills, submission
 
@@ -29,6 +35,7 @@ All project code lives in `src/` (Python and YAML only); nothing in `halo/` is e
 - `agent-docs/project/memory.md` — durable facts and preferences.
 - `agent-docs/project/backlog.md` — open work items.
 - `skills/update/SKILL.md` — the `/update` skill (refreshes history.md and this map).
+- `skills/tests/SKILL.md` — the `/tests` skill (runs `tests/cpu/src/`, all or one part).
 - `competition/submission.yaml` — submission manifest.
 - `competition/SUBMISSION.md` — one-page submission description.
 
@@ -38,8 +45,8 @@ All project code lives in `src/` (Python and YAML only); nothing in `halo/` is e
 - One DuckDB file, `formulation.duckdb`, at `$FORMULATION_DATA_ROOT` (scratch dir on a large disk, outside the repo). No data, checkpoints or files over 10 MB in git.
 - Datasets and eval benchmarks go to HuggingFace dataset repos, private until Mukund says to publish.
 - Schemas `milp`, `cp`, `maxsat`, each with three tables:
-  - `problems` — problem_id, family, source (generated / optmath / or_instruct / text2zinc), description, split.
-  - `instances` — instance_id, problem_id, data (JSON), true_optimum.
+  - `problems` — problem_id, family, constraints (active optional constraints), source, description (NULL until written), split.
+  - `instances` — instance_id, problem_id, data (JSON), status (optimal/infeasible), true_optimum, reference_solution.
   - `candidates` — candidate_id, problem_id, code, model, passed, failure_reason, tokens_in, tokens_out, cost_usd.
 - A problem stated in several paradigms keeps one problem_id across schemas.
 - Candidate format: `<PARADIGM>MILP|CP|MAXSAT</PARADIGM><MODEL>def solve(data): ...</MODEL>`, returning `{"objective", "solution"}`.
