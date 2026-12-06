@@ -1,5 +1,5 @@
 # Nemotron 3.5 Lightning full SFT on the formulation dataset, EP=8 on one 8-GPU node.
-# Based on examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-full.yaml; launch through src/posttraining/sft/sft.py.
+# Based on examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-full.yaml; launch through src/posttraining/sft/run.py.
 
 model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
 moe_balancing: bias_update

@@ -1,5 +1,5 @@
 # Gemma-4 26B-A4B full SFT on the formulation dataset, EP=8 on one 8-GPU node.
-# Based on examples/sft/gemma4/gemma4-26b-a4b-ultrachat-ep.yaml; launch through src/posttraining/sft/sft.py.
+# Based on examples/sft/gemma4/gemma4-26b-a4b-ultrachat-ep.yaml; launch through src/posttraining/sft/run.py.
 
 model_name_or_path: google/gemma-4-26B-A4B-it
 moe_balancing: none

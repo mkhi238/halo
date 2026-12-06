@@ -1,7 +1,7 @@
 import pytest
 import yaml
 
-from src.posttraining.sft import sft
+from src.posttraining.sft import run
 
 EXPECTED = {
     "gemma": ("google/gemma-4-26B-A4B-it", "<|turn>model\n"),
@@ -10,17 +10,17 @@ EXPECTED = {
 
 
 def test_every_launcher_model_has_a_config_and_an_expectation():
-    assert set(sft.CONFIGS) == set(EXPECTED)
+    assert set(run.CONFIGS) == set(EXPECTED)
 
 
 @pytest.mark.parametrize("model", sorted(EXPECTED))
 def test_config_reads_the_uploaded_dataset_with_the_models_own_template(model):
-    config = yaml.safe_load((sft.CONFIG_DIR / sft.CONFIGS[model]).read_text())
+    config = yaml.safe_load((run.CONFIG_DIR / run.CONFIGS[model]).read_text())
     name, template = EXPECTED[model]
 
     assert config["model_name_or_path"] == name
     assert config["assistant_message_template"] == template
-    assert config["dataset"] == [f"{sft.VOLUME_ROOT}/{sft.DATASET_VOLUME_PATH}"]
+    assert config["dataset"] == [f"{run.VOLUME_ROOT}/{run.DATASET_VOLUME_PATH}"]
     assert config["conversation_field"] == "prompt"
-    assert config["expert_parallel_size"] == sft.GPUS
-    assert config["output_dir"] == f"{sft.VOLUME_ROOT}/checkpoints/{model}-formulation"
+    assert config["expert_parallel_size"] == run.GPUS
+    assert config["output_dir"] == f"{run.VOLUME_ROOT}/checkpoints/{model}-formulation"

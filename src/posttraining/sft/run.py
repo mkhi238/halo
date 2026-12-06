@@ -1,6 +1,6 @@
 """Modal launcher for full SFT of Gemma 4 or Nemotron on the formulation dataset.
 
-Run: modal run src/posttraining/sft/sft.py --model gemma --dataset-dir <build_sft_dataset output> [--max-steps 50]
+Run: modal run src/posttraining/sft/run.py --model gemma --dataset-dir <build_sft_dataset output> [--max-steps 50]
 """
 
 import subprocess
