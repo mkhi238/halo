@@ -1,0 +1,43 @@
+# Nemotron 3.5 Lightning full SFT on the formulation dataset, EP=8 on one 8-GPU node.
+# Based on examples/sft/nemotron_h/nemotron-3.5-lightning-ep8-full.yaml; launch through src/posttraining/sft/sft.py.
+
+model_name_or_path: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
+moe_balancing: bias_update
+
+# A saved DatasetDict with train and test splits (build_sft_dataset.py), uploaded by the launcher.
+dataset:
+- /mnt/halo/data/sft
+conversation_field: prompt
+
+expert_parallel_size: 8
+fp32_grad_reduce: true
+
+packing: true
+max_length: 8192
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 2.0
+
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+save_steps: 200
+eval_strategy: steps
+eval_steps: 100
+save_total_limit: 1
+save_only_model: true
+output_dir: /mnt/halo/checkpoints/nemotron-formulation
+
+logging_steps: 1
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+use_peft: false
+
+pad_token: <unk>
+assistant_message_template: "<|im_start|>assistant\n"
