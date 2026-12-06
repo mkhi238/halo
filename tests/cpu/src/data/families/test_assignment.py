@@ -1,10 +1,18 @@
 import numpy as np
 import pytest
 
-from src.data.families.assignment import AssignmentFamily
-from src.data.families.base import INFEASIBLE, OPTIMAL, Spec
+from src.data.generate_numbers import NUMBER_MODULES
+from src.data.generate_problem_framework.family_catalog import FAMILIES
+from src.data.generate_problem_framework.problem_types import Spec
+from src.data.paradigms.brute_force import SOLVERS as BRUTE_FORCE_SOLVERS
+from src.data.paradigms.checker import CHECKERS
+from src.data.paradigms.cp import SOLVERS as CP_SOLVERS
+from src.data.paradigms.milp import SOLVERS as MILP_SOLVERS
+from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
 
-FAMILY = AssignmentFamily()
+NAME = "assignment"
+INFO = FAMILIES[NAME]
+NUMBERS = NUMBER_MODULES[NAME]
 COST = [[1, 5, 2], [4, 1, 3]]
 
 
@@ -13,27 +21,27 @@ def _data(**extra):
 
 
 def _specs(rng: np.random.Generator, count: int) -> list[Spec]:
-    specs = [Spec(o, (c,)) for o in FAMILY.objectives for c in FAMILY.constraints]
+    specs = [Spec(o, (c,)) for o in INFO.objectives for c in INFO.constraints]
     for _ in range(count):
         size = int(rng.integers(2, 6))
-        picked = rng.choice(len(FAMILY.constraints), size=size, replace=False)
-        objective = FAMILY.objectives[int(rng.integers(0, len(FAMILY.objectives)))]
-        specs.append(Spec(objective, tuple(FAMILY.constraints[i] for i in sorted(picked))))
+        picked = rng.choice(len(INFO.constraints), size=size, replace=False)
+        objective = INFO.objectives[int(rng.integers(0, len(INFO.objectives)))]
+        specs.append(Spec(objective, tuple(INFO.constraints[i] for i in sorted(picked))))
     return specs
 
 
 def test_check_objectives():
     assign = {"assign": [0, 1, 0]}
-    assert FAMILY.check(_data(), Spec("min_cost", ()), assign) == 4
-    assert FAMILY.check({**_data(), "profit": COST}, Spec("max_profit", ()), assign) == 4
-    assert FAMILY.check({**_data(), "load": COST}, Spec("min_max_load", ()), assign) == 3
-    assert FAMILY.check({**_data(), "fixed_cost": [10, 20]}, Spec("min_cost_fixed", ()), assign) == 34
-    assert FAMILY.check({**_data(), "fixed_cost": [10, 20]}, Spec("min_cost_fixed", ()), {"assign": [0, 0, 0]}) == 18
+    assert CHECKERS[NAME](_data(), Spec("min_cost", ()), assign) == 4
+    assert CHECKERS[NAME]({**_data(), "profit": COST}, Spec("max_profit", ()), assign) == 4
+    assert CHECKERS[NAME]({**_data(), "load": COST}, Spec("min_max_load", ()), assign) == 3
+    assert CHECKERS[NAME]({**_data(), "fixed_cost": [10, 20]}, Spec("min_cost_fixed", ()), assign) == 34
+    assert CHECKERS[NAME]({**_data(), "fixed_cost": [10, 20]}, Spec("min_cost_fixed", ()), {"assign": [0, 0, 0]}) == 18
 
 
 def test_check_rejects_malformed():
     for bad in ({"assign": [0, 1]}, {"assign": [0, 2, 0]}, {"assign": [0, True, 0]}, {"x": [0, 1, 0]}, [0, 1, 0]):
-        assert FAMILY.check(_data(), Spec("min_cost", ()), bad) is None
+        assert CHECKERS[NAME](_data(), Spec("min_cost", ()), bad) is None
 
 
 @pytest.mark.parametrize(
@@ -55,13 +63,13 @@ def test_check_rejects_malformed():
 )
 def test_check_enforces_each_constraint(constraint, extra, violating, satisfying):
     data = _data(**extra)
-    assert FAMILY.check(data, Spec("min_cost", (constraint,)), {"assign": violating}) is None
-    assert FAMILY.check(data, Spec("min_cost", (constraint,)), {"assign": satisfying}) is not None
-    assert FAMILY.check(data, Spec("min_cost", ()), {"assign": violating}) is not None
+    assert CHECKERS[NAME](data, Spec("min_cost", (constraint,)), {"assign": violating}) is None
+    assert CHECKERS[NAME](data, Spec("min_cost", (constraint,)), {"assign": satisfying}) is not None
+    assert CHECKERS[NAME](data, Spec("min_cost", ()), {"assign": violating}) is not None
 
 
 def test_every_constraint_belongs_to_the_family():
-    assert len(set(FAMILY.constraints)) == len(FAMILY.constraints) == 12
+    assert len(set(INFO.constraints)) == len(INFO.constraints) == 12
 
 
 def test_reference_models_match_brute_force(subtests):
@@ -69,25 +77,25 @@ def test_reference_models_match_brute_force(subtests):
     specs = _specs(rng, 40)
     assert specs
     for spec in specs:
-        for feasible in (True, False) if FAMILY.supports_infeasible(spec) else (True,):
+        for feasible in (True, False) if NUMBERS.supports_infeasible(spec) else (True,):
             with subtests.test(spec=spec, feasible=feasible):
                 for _ in range(2):
-                    data = FAMILY.sample(rng, spec, FAMILY.sample_size(rng, tiny=True), feasible)
-                    brute = FAMILY.solve_brute_force(data, spec)
+                    data = NUMBERS.sample(rng, spec, NUMBERS.sample_size(rng, tiny=True), feasible)
+                    brute = BRUTE_FORCE_SOLVERS[NAME](data, spec)
                     assert brute.status == (OPTIMAL if feasible else INFEASIBLE)
-                    for solved in (FAMILY.solve_milp(data, spec), FAMILY.solve_cp(data, spec)):
+                    for solved in (MILP_SOLVERS[NAME](data, spec), CP_SOLVERS[NAME](data, spec)):
                         assert (solved.status, solved.objective) == (brute.status, brute.objective)
                         if solved.status == OPTIMAL:
-                            assert FAMILY.check(data, spec, solved.solution) == solved.objective
+                            assert CHECKERS[NAME](data, spec, solved.solution) == solved.objective
 
 
 def test_normal_sizes_solve_and_agree(subtests):
     rng = np.random.default_rng(1)
-    for objective in FAMILY.objectives:
+    for objective in INFO.objectives:
         with subtests.test(objective=objective):
             spec = Spec(objective, ("capacity", "conflicts", "budget"))
-            data = FAMILY.sample(rng, spec, FAMILY.sample_size(rng, tiny=False), feasible=True)
-            milp, cp = FAMILY.solve_milp(data, spec), FAMILY.solve_cp(data, spec)
+            data = NUMBERS.sample(rng, spec, NUMBERS.sample_size(rng, tiny=False), feasible=True)
+            milp, cp = MILP_SOLVERS[NAME](data, spec), CP_SOLVERS[NAME](data, spec)
             assert milp.status == OPTIMAL
             assert milp.objective == cp.objective
 

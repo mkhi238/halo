@@ -23,6 +23,12 @@ patterns that a regular expression can find. A doc page also follows the charter
 [`style.md`](../docs/style.md), which holds the rules for docs alone: what belongs on a page, how long
 it runs and how it cites code.
 
+## Formulation project status
+
+For a training data update, open with the frozen training example count. Give the distinct problem count
+only when useful. Label solver instances and attempts when asked for them. Check the draft with
+`python3.12 skills/voice/scripts/scan.py --data-status -`.
+
 ## Procedure
 
 1. Draft. Decide who reads the text and what they will do with it, then open with the fact they came for.

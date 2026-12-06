@@ -13,6 +13,7 @@ moe_balancing: none        # Gemma4 has no aux-loss wiring and no bias-update su
 expert_parallel_size: 8
 # fp32_router omitted: Gemma-4's router is a sibling module outside the EP layer (FSDP-managed),
 # so the knob has no fp32 route to take — setting it only logs a per-layer no-op warning.
+#1 model, parallelized across 8 GPUs
 
 # --- Dataset ---
 # The file the rejection-sampling step above wrote: <output_dir>/<prompts stem>_<model>_offline_grpo.jsonl

@@ -1,0 +1,8 @@
+extend = "../../../pyproject.toml"
+
+# Suppressions and swallowed errors hide a root cause: fix the code instead.
+[lint]
+extend-select = ["PGH003", "PGH004", "RUF100", "S110", "S112", "BLE001"]
+
+[lint.isort]
+known-first-party = ["halo", "tests", "src"]

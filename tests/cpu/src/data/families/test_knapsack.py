@@ -1,12 +1,21 @@
 import numpy as np
 import pytest
 
-from src.data.families.base import INFEASIBLE, OPTIMAL, Spec
-from src.data.families.knapsack import KnapsackFamily
-from src.data.families.shared import SHARED_CONSTRAINTS
-from src.data.generator import generate_problem
+from src.data.generate_numbers import NUMBER_MODULES
+from src.data.generate_numbers.choice_constraints import SHARED_CONSTRAINTS
+from src.data.generate_numbers.generate_numbers import generate_problem
+from src.data.generate_problem_framework.family_catalog import FAMILIES
+from src.data.generate_problem_framework.problem_types import Spec
+from src.data.paradigms.brute_force import CAN_SOLVE as CAN_BRUTE_FORCE
+from src.data.paradigms.brute_force import SOLVERS as BRUTE_FORCE_SOLVERS
+from src.data.paradigms.checker import CHECKERS
+from src.data.paradigms.cp import SOLVERS as CP_SOLVERS
+from src.data.paradigms.milp import SOLVERS as MILP_SOLVERS
+from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
 
-FAMILY = KnapsackFamily()
+NAME = "knapsack"
+INFO = FAMILIES[NAME]
+NUMBERS = NUMBER_MODULES[NAME]
 
 
 def _data(**extra):
@@ -21,28 +30,28 @@ def _data(**extra):
 
 
 def _specs(rng: np.random.Generator, count: int) -> list[Spec]:
-    specs = [Spec(o, (c,)) for o in FAMILY.objectives for c in FAMILY.constraints]
+    specs = [Spec(o, (c,)) for o in INFO.objectives for c in INFO.constraints]
     for _ in range(count):
         size = int(rng.integers(2, 6))
-        picked = rng.choice(len(FAMILY.constraints), size=size, replace=False)
-        objective = FAMILY.objectives[int(rng.integers(0, len(FAMILY.objectives)))]
-        specs.append(Spec(objective, tuple(FAMILY.constraints[i] for i in sorted(picked))))
+        picked = rng.choice(len(INFO.constraints), size=size, replace=False)
+        objective = INFO.objectives[int(rng.integers(0, len(INFO.objectives)))]
+        specs.append(Spec(objective, tuple(INFO.constraints[i] for i in sorted(picked))))
     return specs
 
 
 def test_check_objectives():
     take = {"take": [1, 0, 1]}
-    assert FAMILY.check(_data(), Spec("max_value", ()), take) == 8
-    assert FAMILY.check(_data(target_value=8), Spec("min_weight", ()), take) == 6
-    assert FAMILY.check(_data(), Spec("max_items", ()), take) == 2
-    assert FAMILY.check(_data(target_value=8), Spec("min_max_usage", ()), take) == 8
-    assert FAMILY.check(_data(target_value=9), Spec("min_weight", ()), take) is None
+    assert CHECKERS[NAME](_data(), Spec("max_value", ()), take) == 8
+    assert CHECKERS[NAME](_data(target_value=8), Spec("min_weight", ()), take) == 6
+    assert CHECKERS[NAME](_data(), Spec("max_items", ()), take) == 2
+    assert CHECKERS[NAME](_data(target_value=8), Spec("min_max_usage", ()), take) == 8
+    assert CHECKERS[NAME](_data(target_value=9), Spec("min_weight", ()), take) is None
 
 
 def test_check_rejects_malformed_and_over_capacity():
     for bad in ({"take": [1, 0]}, {"take": [1, 2, 0]}, {"take": [1, True, 0]}, {"x": [1, 0, 1]}, [1, 0, 1]):
-        assert FAMILY.check(_data(), Spec("max_value", ()), bad) is None
-    assert FAMILY.check(_data(), Spec("max_value", ()), {"take": [1, 1, 1]}) is None
+        assert CHECKERS[NAME](_data(), Spec("max_value", ()), bad) is None
+    assert CHECKERS[NAME](_data(), Spec("max_value", ()), {"take": [1, 1, 1]}) is None
 
 
 @pytest.mark.parametrize(
@@ -63,43 +72,43 @@ def test_check_rejects_malformed_and_over_capacity():
 )
 def test_check_enforces_each_constraint(constraint, extra, violating, satisfying):
     data = _data(**extra)
-    assert FAMILY.check(data, Spec("max_value", (constraint,)), {"take": violating}) is None
-    assert FAMILY.check(data, Spec("max_value", (constraint,)), {"take": satisfying}) is not None
-    assert FAMILY.check(data, Spec("max_value", ()), {"take": violating}) is not None
+    assert CHECKERS[NAME](data, Spec("max_value", (constraint,)), {"take": violating}) is None
+    assert CHECKERS[NAME](data, Spec("max_value", (constraint,)), {"take": satisfying}) is not None
+    assert CHECKERS[NAME](data, Spec("max_value", ()), {"take": violating}) is not None
 
 
 def test_every_constraint_and_field_is_described():
-    assert len(set(FAMILY.constraints)) == len(FAMILY.constraints) == 11
+    assert len(set(INFO.constraints)) == len(INFO.constraints) == 11
     rng = np.random.default_rng(0)
-    for objective in FAMILY.objectives:
-        data = FAMILY.sample(rng, Spec(objective, FAMILY.constraints), FAMILY.sample_size(rng, tiny=True), True)
-        assert set(data) - {"shared"} <= set(FAMILY.field_text)
+    for objective in INFO.objectives:
+        data = NUMBERS.sample(rng, Spec(objective, INFO.constraints), NUMBERS.sample_size(rng, tiny=True), True)
+        assert set(data) - {"shared"} <= set(INFO.field_text)
         assert set(data["shared"]) == set(SHARED_CONSTRAINTS)
 
 
 def test_reference_models_match_brute_force(subtests):
     rng = np.random.default_rng(0)
     for spec in _specs(rng, 30):
-        for feasible in (True, False) if FAMILY.supports_infeasible(spec) else (True,):
+        for feasible in (True, False) if NUMBERS.supports_infeasible(spec) else (True,):
             with subtests.test(spec=spec, feasible=feasible):
                 for _ in range(2):
-                    data = FAMILY.sample(rng, spec, FAMILY.sample_size(rng, tiny=True), feasible)
-                    assert FAMILY.can_brute_force(data)
-                    brute = FAMILY.solve_brute_force(data, spec)
+                    data = NUMBERS.sample(rng, spec, NUMBERS.sample_size(rng, tiny=True), feasible)
+                    assert CAN_BRUTE_FORCE[NAME](data)
+                    brute = BRUTE_FORCE_SOLVERS[NAME](data, spec)
                     assert brute.status == (OPTIMAL if feasible else INFEASIBLE)
-                    for solved in (FAMILY.solve_milp(data, spec), FAMILY.solve_cp(data, spec)):
+                    for solved in (MILP_SOLVERS[NAME](data, spec), CP_SOLVERS[NAME](data, spec)):
                         assert (solved.status, solved.objective) == (brute.status, brute.objective)
                         if solved.status == OPTIMAL:
-                            assert FAMILY.check(data, spec, solved.solution) == solved.objective
+                            assert CHECKERS[NAME](data, spec, solved.solution) == solved.objective
 
 
 def test_normal_sizes_solve_and_agree(subtests):
     rng = np.random.default_rng(1)
-    for objective in FAMILY.objectives:
+    for objective in INFO.objectives:
         with subtests.test(objective=objective):
             spec = Spec(objective, ("one_per_class", "min_items", "budget"))
-            data = FAMILY.sample(rng, spec, FAMILY.sample_size(rng, tiny=False), feasible=True)
-            milp, cp = FAMILY.solve_milp(data, spec), FAMILY.solve_cp(data, spec)
+            data = NUMBERS.sample(rng, spec, NUMBERS.sample_size(rng, tiny=False), feasible=True)
+            milp, cp = MILP_SOLVERS[NAME](data, spec), CP_SOLVERS[NAME](data, spec)
             assert milp.status == OPTIMAL
             assert milp.objective == cp.objective
 
@@ -107,8 +116,8 @@ def test_normal_sizes_solve_and_agree(subtests):
 def test_generated_problems_bind(subtests):
     for seed in range(3):
         with subtests.test(seed=seed):
-            problem = generate_problem(np.random.default_rng(seed), FAMILY, tiny=True)
-            assert problem.family == FAMILY.name
+            problem = generate_problem(np.random.default_rng(seed), INFO, tiny=True)
+            assert problem.family == INFO.name
 
 
 if __name__ == "__main__":

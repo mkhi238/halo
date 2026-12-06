@@ -27,7 +27,7 @@ Use SFT to establish the formulation capability, then GRPO to improve it using s
 ## Competition constraints
 - Read Halo's `AGENTS.md` first.
 - All training runs through `whitehalo` 1.3.0 on Halo. The judged eval must run in the stock image, with no installs and no API calls.
-- Open-source code, datasets, models and agent trajectories by the cutoff (Dec 10, 11:59 PM CET). Keep session logs, and never commit secrets.
+- Open-source code, datasets, models and agent trajectories by the cutoff (Dec 13, 11:59 PM CET; moved from Dec 10 on 2026-12-04). Keep session logs, and never commit secrets.
 
 ## How to approach the work
 Inspect the Halo track, training path, evaluator and available solver tooling before committing to an implementation. Read relevant papers beyond their abstracts, focusing on their actual output formats, data, post-training objectives, verifiers and experiments.

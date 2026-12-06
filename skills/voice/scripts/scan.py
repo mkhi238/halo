@@ -680,6 +680,23 @@ def report(name: str, result: Scan, with_notes: bool) -> list[str]:
     return out
 
 
+def data_status_errors(text: str) -> list[str]:
+    """Require a labeled training count up front and reject ambiguous sample counts."""
+    sentences = [
+        sentence
+        for block in parse_blocks(text)
+        if block.kind in {"paragraph", "item"}
+        for _, sentence in _sentences(clean(block))
+    ]
+    errors = []
+    count = r"\b\d[\d,]*(?:\.\d+)?\s*[kKmM]?\s+"
+    if not sentences or not re.search(count + r"(?:SFT |training )examples\b", sentences[0], re.IGNORECASE):
+        errors.append("Open with the number of training examples in the frozen export.")
+    if any(re.search(count + r"samples\b", sentence, re.IGNORECASE) for sentence in sentences):
+        errors.append("Name what is counted: examples, distinct problems, instances, or attempts.")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Count the voice skill's writing patterns in markdown or text files. Exits 1 on a strong tell."
@@ -691,6 +708,7 @@ def main(argv: list[str] | None = None) -> int:
         help="The text is a PR or issue comment, a commit message or release notes: no bold, and changelog "
         "words are not reported.",
     )
+    parser.add_argument("--data-status", action="store_true", help="Require a clear training data count.")
     parser.add_argument("--notes", action="store_true", help="Print under each row what reading its hits showed.")
     args = parser.parse_args(argv)
     texts = []
@@ -704,6 +722,11 @@ def main(argv: list[str] | None = None) -> int:
         result = scan(text, args.message)
         sys.stdout.write("\n".join(report(name, result, args.notes)) + "\n")
         strong |= any(row.kind == "strong" for row in result.rows)
+        if args.data_status:
+            errors = data_status_errors(text)
+            for error in errors:
+                sys.stdout.write(f"{name}: {error}\n")
+            strong |= bool(errors)
     return int(strong)
 
 

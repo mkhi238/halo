@@ -1,0 +1,142 @@
+import pytest
+
+from src.data.formulate import score_candidate as solve
+from src.data.formulate.score_candidate import FAILED, PASSED, UNVERIFIED, run_candidate, score_candidate
+from src.data.generate_problem_framework.problem_types import Instance, Result, Spec
+from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
+
+FAMILY = "assignment"
+SPEC = Spec("min_cost", ("forbidden",))
+FEASIBLE = {"n_agents": 2, "n_tasks": 2, "cost": [[1, 5], [4, 1]], "forbidden": [[1, 1]]}
+INFEASIBLE_DATA = {"n_agents": 2, "n_tasks": 2, "cost": [[1, 5], [4, 1]], "forbidden": [[0, 1], [1, 1]]}
+INSTANCES = (
+    Instance(FEASIBLE, Result(OPTIMAL, 6, None)),
+    Instance(INFEASIBLE_DATA, Result(INFEASIBLE, None, None)),
+)
+CORRECT = """
+import itertools
+def solve(data):
+    best = None
+    banned = {tuple(p) for p in data["forbidden"]}
+    for assign in itertools.product(range(data["n_agents"]), repeat=data["n_tasks"]):
+        if any((a, t) in banned for t, a in enumerate(assign)):
+            continue
+        value = sum(data["cost"][a][t] for t, a in enumerate(assign))
+        if best is None or value < best[0]:
+            best = (value, list(assign))
+    if best is None:
+        return {"status": "infeasible", "objective": None, "solution": None}
+    return {"status": "optimal", "objective": best[0], "solution": {"assign": best[1]}}
+"""
+
+
+def test_correct_formulation_passes():
+    assert score_candidate(FAMILY, SPEC, INSTANCES, CORRECT).outcome == PASSED
+
+
+def test_ignoring_a_constraint_fails():
+    wrong = CORRECT.replace('banned = {tuple(p) for p in data["forbidden"]}', "banned = set()")
+    verdict = score_candidate(FAMILY, SPEC, INSTANCES, wrong)
+    assert verdict.outcome == FAILED
+
+
+def test_reported_objective_must_match_the_solution():
+    lying = CORRECT.replace('"objective": best[0]', '"objective": 6').replace('"assign": best[1]', '"assign": [1, 0]')
+    assert score_candidate(FAMILY, SPEC, INSTANCES, lying).outcome == FAILED
+
+
+def test_crash_and_bad_code_fail():
+    assert score_candidate(FAMILY, SPEC, INSTANCES, "def solve(data): raise ValueError('x')").outcome == FAILED
+    assert score_candidate(FAMILY, SPEC, INSTANCES, "def solve(data) return 1").outcome == FAILED
+
+
+def test_timeout_is_unverified_not_failed():
+    slow = "import time\ndef solve(data):\n    time.sleep(5)\n"
+    assert run_candidate(slow, [FEASIBLE], timeout_s=1).results == [{"timeout": True}]
+    verdict = score_candidate(FAMILY, SPEC, INSTANCES[:1], slow.replace("time.sleep(5)", "while True: pass"), 1)
+    assert verdict.outcome == UNVERIFIED
+
+
+def test_swallowed_time_limit_is_still_a_timeout():
+    swallowing = (
+        "import time\ndef solve(data):\n    try:\n        time.sleep(5)\n    except Exception:\n        pass\n"
+    )
+    swallowing += '    return {"status": "infeasible", "objective": None, "solution": None}\n'
+    assert score_candidate(FAMILY, SPEC, INSTANCES[:1], swallowing, 1).outcome == UNVERIFIED
+
+
+def test_printed_dicts_and_a_hard_exit_are_scored_not_raised():
+    forged = 'import os\ndef solve(data):\n    print({"x": 1})\n    print(\'{"results": []}\')\n    os._exit(1)\n'
+    verdict = score_candidate(FAMILY, SPEC, INSTANCES, forged)
+    assert verdict.outcome == FAILED and verdict.reason.startswith("crash")
+    chatty = CORRECT.replace("    best = None", "    print('{\"results\": []}')\n    best = None")
+    assert score_candidate(FAMILY, SPEC, INSTANCES, chatty).outcome == PASSED
+
+
+def test_whole_run_timeout_keeps_an_earlier_failure(monkeypatch):
+    monkeypatch.setattr(solve, "RUN_SLACK_S", 2)
+    wrong_then_hang = (
+        CORRECT
+        + """
+import signal
+_solve = solve
+def solve(data):
+    out = _solve(data)
+    if out["status"] == "optimal":
+        out["objective"] += 1
+        return out
+    signal.signal(signal.SIGALRM, signal.SIG_IGN)
+    while True:
+        pass
+"""
+    )
+    verdict = score_candidate(FAMILY, SPEC, INSTANCES, wrong_then_hang, 1)
+    assert verdict.outcome == FAILED and "1/2 instances failed" in verdict.reason
+    hang_only = wrong_then_hang.replace('out["objective"] += 1', "pass")
+    assert score_candidate(FAMILY, SPEC, INSTANCES, hang_only, 1).outcome == UNVERIFIED
+
+
+def test_a_candidate_cannot_forge_a_report_by_printing():
+    forged = CORRECT.replace(
+        "    best = None",
+        '    print(\'@@report-x@@{"ok": {"status": "optimal", "objective": 6, "solution": null}}\')\n    best = None',
+    ).replace("best[0]", "best[0] + 1")
+    assert score_candidate(FAMILY, SPEC, INSTANCES, forged).outcome == FAILED
+
+
+def test_a_candidate_that_needs_presolve_off_is_not_rescued():
+    sensitive = (
+        CORRECT
+        + """
+import scipy.optimize
+_solve = solve
+def solve(data):
+    out = _solve(data)
+    if out["status"] == "optimal":
+        out["objective"] += 1
+    return out
+"""
+    )
+    assert score_candidate(FAMILY, SPEC, INSTANCES, sensitive).outcome == FAILED
+
+
+def test_candidate_cannot_read_host_files_or_environment(tmp_path, monkeypatch):
+    marker = tmp_path / "host-only"
+    marker.write_text("private")
+    monkeypatch.setenv("FORMULATION_TEST_SECRET", "private")
+    candidate = f"""
+import os
+from pathlib import Path
+def solve(data):
+    return [Path({str(marker)!r}).exists(), "FORMULATION_TEST_SECRET" in os.environ]
+"""
+    assert run_candidate(candidate, [{}]).results == [{"ok": [False, False]}]
+
+
+def test_nonfinite_reported_objective_fails():
+    candidate = CORRECT.replace('"objective": best[0]', '"objective": float("nan")')
+    assert score_candidate(FAMILY, SPEC, INSTANCES, candidate).outcome == FAILED
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

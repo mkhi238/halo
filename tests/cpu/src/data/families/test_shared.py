@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from src.data.families.shared import SHARED_CONSTRAINTS, active_shared, holds, sample_shared
+from src.data.generate_numbers.choice_constraints import SHARED_CONSTRAINTS, active_shared, sample_shared
+from src.data.paradigms.checker import holds
 
 
 def test_sampled_constraints_hold_for_the_planted_choices(subtests):

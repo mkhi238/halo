@@ -1,0 +1,508 @@
+{
+  "shared_constraints": {
+    "implies": "For every pair [i, j] of choice indices in shared['implies'], if choice i is made then choice j must be made.",
+    "excludes": "For every pair [i, j] of choice indices in shared['excludes'], choices i and j must not both be made.",
+    "either_or": "For every pair [i, j] of choice indices in shared['either_or'], at least one of choices i and j must be made.",
+    "at_most_k": "At most shared['at_most_k']['k'] of the choice indices listed in shared['at_most_k']['group'] may be made.",
+    "at_least_k": "At least shared['at_least_k']['k'] of the choice indices listed in shared['at_least_k']['group'] must be made.",
+    "budget": "The sum of shared['budget']['weight'][i] over the choice indices i that are made must not exceed shared['budget']['limit']."
+  },
+  "families": {
+    "assignment": {
+      "family_id": "ap",
+      "weight": 1,
+      "objectives": {
+        "min_cost": "Minimize the total cost: the sum of cost[a][t] over every task t and the agent a it is given to.",
+        "max_profit": "Maximize the total profit: the sum of profit[a][t] over every task t and the agent a it is given to.",
+        "min_max_load": "Minimize the largest agent load, where an agent's load is the sum of load[a][t] over the tasks t it receives.",
+        "min_cost_fixed": "Minimize the sum of cost[a][t] over all assignments plus fixed_cost[a] for every agent a that receives at least one task."
+      },
+      "maximized": [
+        "max_profit"
+      ],
+      "constraints": {
+        "capacity": "The sum of load[a][t] over the tasks t given to agent a must not exceed capacity[a].",
+        "max_tasks": "Agent a may receive at most max_tasks[a] tasks.",
+        "min_tasks": "Agent a must receive at least min_tasks[a] tasks.",
+        "conflicts": "For every pair [i, j] in conflicts, tasks i and j must go to different agents.",
+        "together": "For every pair [i, j] in together, tasks i and j must go to the same agent.",
+        "forbidden": "For every pair [a, t] in forbidden, task t must not be given to agent a."
+      },
+      "settings": [
+        "hospital nurses to ward shifts",
+        "delivery trucks to customer orders",
+        "cloud servers to batch jobs",
+        "teaching assistants to course sections",
+        "machines to production orders",
+        "consultants to client projects",
+        "warehouse pickers to order batches",
+        "translators to documents",
+        "maintenance crews to repair tickets",
+        "referees to tournament matches",
+        "research labs to grant proposals",
+        "call-center agents to customer queues"
+      ],
+      "field_text": {
+        "n_agents": "n_agents is the number of agents, indexed 0 to n_agents - 1.",
+        "n_tasks": "n_tasks is the number of tasks, indexed 0 to n_tasks - 1; every task goes to exactly one agent.",
+        "cost": "cost[a][t] is the cost of giving task t to agent a.",
+        "profit": "profit[a][t] is the profit of giving task t to agent a.",
+        "fixed_cost": "fixed_cost[a] is paid once if agent a receives any task.",
+        "load": "load[a][t] is the load task t places on agent a.",
+        "capacity": "capacity[a] is the most load agent a can take.",
+        "max_tasks": "max_tasks[a] is the most tasks agent a can take.",
+        "min_tasks": "min_tasks[a] is the fewest tasks agent a must take.",
+        "conflicts": "conflicts is a list of task pairs [i, j].",
+        "together": "together is a list of task pairs [i, j].",
+        "forbidden": "forbidden is a list of [agent, task] pairs."
+      },
+      "choice_text": "choice index i stands for giving task i % n_tasks to agent i // n_tasks",
+      "solution_text": "return the solution as {\"assign\": [the agent index given each task, for tasks 0 to n_tasks - 1]}",
+      "takes_choice_constraints": true,
+      "paradigms": [
+        "milp",
+        "cp",
+        "maxsat"
+      ]
+    },
+    "production_planning": {
+      "family_id": "ppp",
+      "weight": 1,
+      "objectives": {
+        "min_cost": "Minimize the total cost: the sum over products p and periods t of unit_cost[p] * produce[p][t], plus setup_cost[p] if product p is produced in period t, plus holding_cost[p] * inventory[p][t].",
+        "max_profit": "Maximize the profit: the sum over products p and periods t of price[p] * sell[p][t] minus unit_cost[p] * produce[p][t], minus setup_cost[p] if product p is produced in period t, minus holding_cost[p] * inventory[p][t]; sell[p][t] may be anything from 0 to demand[p][t].",
+        "min_peak_inventory": "Minimize the largest total inventory over periods, where the total inventory of period t is the sum of inventory[p][t] over products p.",
+        "min_setups": "Minimize the number of setups, a setup being a product p produced in a period t (produce[p][t] > 0)."
+      },
+      "maximized": [
+        "max_profit"
+      ],
+      "constraints": {
+        "max_inventory": "inventory[p][t] must not exceed max_inventory[p] in any period t.",
+        "min_lot": "In every period t, produce[p][t] must be either 0 or at least min_lot[p].",
+        "initial_inventory": "Product p starts with initial_inventory[p] units in stock before period 0.",
+        "exclusive": "For every pair [p, q] in exclusive, products p and q must not both be produced in the same period.",
+        "max_setups": "At most max_setups products may be produced in any one period.",
+        "end_stock": "inventory[p][n_periods - 1] must be at least end_stock[p]."
+      },
+      "settings": [
+        "a bakery planning bread and pastry batches over a week",
+        "a brewery scheduling beer styles over months",
+        "a steel mill rolling coil grades over shifts",
+        "a pharmaceutical plant making tablet lines over weeks",
+        "a furniture workshop building chairs and tables over weeks",
+        "a print shop running book titles over days",
+        "a chemical plant making product grades over campaigns",
+        "a bottling line filling drink flavors over days",
+        "a textile mill weaving fabric types over weeks",
+        "an injection-molding shop making part families over shifts",
+        "a dairy making cheeses and yogurts over days",
+        "an electronics line assembling board models over weeks"
+      ],
+      "field_text": {
+        "n_products": "n_products is the number of products, indexed 0 to n_products - 1.",
+        "n_periods": "n_periods is the number of periods, indexed 0 to n_periods - 1.",
+        "demand": "demand[p][t] is the number of units of product p demanded in period t; for every objective but max_profit it must be met in full from that period's production and stock, with no backlog. inventory[p][t], the stock of product p at the end of period t, is the stock at the end of period t - 1 (before period 0: initial_inventory[p], or 0 without it) plus produce[p][t] minus the units delivered in period t (demand[p][t], or sell[p][t] for max_profit), and must never be negative.",
+        "capacity": "capacity[t] is the most units of all products together that can be produced in period t.",
+        "unit_cost": "unit_cost[p] is the cost of producing one unit of product p.",
+        "setup_cost": "setup_cost[p] is paid in every period in which product p is produced.",
+        "holding_cost": "holding_cost[p] is paid per unit of product p held in stock at the end of each period.",
+        "price": "price[p] is the revenue from selling one unit of product p.",
+        "max_inventory": "max_inventory[p] is the most units of product p that may be held at the end of a period.",
+        "min_lot": "min_lot[p] is the smallest positive production quantity of product p in a period.",
+        "initial_inventory": "initial_inventory[p] is the stock of product p before period 0.",
+        "exclusive": "exclusive is a list of product pairs [p, q].",
+        "max_setups": "max_setups is the most products that may be produced in one period.",
+        "end_stock": "end_stock[p] is the least stock of product p left at the end of the last period."
+      },
+      "choice_text": "choice index i stands for producing product i // n_periods in period i % n_periods (a setup)",
+      "solution_text": "return the solution as {\"produce\": [[units of the product made in each period, for periods 0 to n_periods - 1], for products 0 to n_products - 1]}; for max_profit also include \"sell\" with the same shape, the units of each product sold in each period",
+      "takes_choice_constraints": true,
+      "paradigms": [
+        "milp",
+        "cp"
+      ]
+    },
+    "knapsack": {
+      "family_id": "ikp",
+      "weight": 1,
+      "objectives": {
+        "max_value": "Maximize the total value: the sum of value[i] over the taken items i.",
+        "min_weight": "Minimize the sum of weight[0][i] over the taken items i, subject to the sum of value[i] over the taken items being at least target_value.",
+        "max_items": "Maximize the number of taken items.",
+        "min_max_usage": "Minimize the largest dimension usage, where the usage of dimension d is the sum of weight[d][i] over the taken items i, subject to the sum of value[i] over the taken items being at least target_value."
+      },
+      "maximized": [
+        "max_items",
+        "max_value"
+      ],
+      "constraints": {
+        "one_per_class": "At most one item may be taken from each class, where item i belongs to class item_class[i].",
+        "mandatory": "Every item listed in mandatory must be taken.",
+        "min_items": "At least min_items items must be taken.",
+        "max_items": "At most max_items items may be taken.",
+        "min_value": "The sum of value[i] over the taken items must be at least min_value."
+      },
+      "settings": [
+        "projects into an annual capital budget with money and staff limits",
+        "cargo onto a plane with weight and volume limits",
+        "ads into a broadcast break with airtime and audience caps",
+        "experiments onto a satellite with power, mass and data limits",
+        "items into a hiking pack with weight and volume limits",
+        "jobs onto a server with CPU, memory and disk limits",
+        "investments into a portfolio with cash and risk limits",
+        "products onto a store shelf with width and depth limits",
+        "features into a software release with developer and tester hours",
+        "patients into a clinic day with doctor and nurse minutes",
+        "containers onto a ship with weight and slot limits",
+        "talks into a conference track with time and room-size limits"
+      ],
+      "field_text": {
+        "n_items": "n_items is the number of items, indexed 0 to n_items - 1; each item is taken or not.",
+        "n_dims": "n_dims is the number of capacity dimensions, indexed 0 to n_dims - 1.",
+        "value": "value[i] is the value of item i.",
+        "weight": "weight[d][i] is the amount of dimension d that item i uses.",
+        "capacity": "capacity[d] is the most of dimension d the taken items may use in total; every dimension's limit always applies.",
+        "target_value": "target_value is the least total value the taken items must reach.",
+        "item_class": "item_class[i] is the class of item i.",
+        "mandatory": "mandatory is a list of item indices.",
+        "min_items": "min_items is the fewest items that may be taken.",
+        "max_items": "max_items is the most items that may be taken.",
+        "min_value": "min_value is the least total value the taken items must reach."
+      },
+      "choice_text": "choice index i stands for taking item i",
+      "solution_text": "return the solution as {\"take\": [1 if the item is taken else 0, for items 0 to n_items - 1]}",
+      "takes_choice_constraints": true,
+      "paradigms": [
+        "milp",
+        "cp",
+        "maxsat"
+      ]
+    },
+    "set_cover": {
+      "family_id": "scp",
+      "weight": 1,
+      "objectives": {
+        "min_cost": "Minimize the total cost: the sum of cost[s] over the chosen sets s, with every element covered as required.",
+        "min_sets": "Minimize the number of chosen sets, with every element covered as required.",
+        "max_covered_weight": "Maximize the sum of element_weight[e] over the elements e that are covered as required, subject to the sum of cost[s] over the chosen sets being at most cost_limit; elements need not all be covered.",
+        "min_max_overload": "Minimize the largest overload, where the overload of element e is the number of chosen sets containing it minus its required count, with every element covered as required."
+      },
+      "maximized": [
+        "max_covered_weight"
+      ],
+      "constraints": {
+        "multi_cover": "Element e is covered as required only when at least requirement[e] chosen sets contain it; without this constraint the required count of every element is 1.",
+        "max_sets": "At most max_sets sets may be chosen.",
+        "mandatory": "Every set listed in mandatory must be chosen.",
+        "coverage_cap": "Element e may be contained in at most coverage_cap[e] chosen sets."
+      },
+      "settings": [
+        "fire stations covering city districts",
+        "cell towers covering neighborhoods",
+        "nurses with certifications covering required skills on a shift",
+        "security cameras covering hallway segments",
+        "suppliers covering a bill of materials",
+        "courses covering degree requirements",
+        "test cases covering code branches",
+        "vendors covering conference services",
+        "air patrol routes covering coastline zones",
+        "volunteers covering festival tasks",
+        "satellite passes covering ground targets",
+        "warehouses covering delivery regions"
+      ],
+      "field_text": {
+        "n_elements": "n_elements is the number of elements, indexed 0 to n_elements - 1.",
+        "n_sets": "n_sets is the number of sets, indexed 0 to n_sets - 1; each set is chosen or not.",
+        "members": "members[s] is the sorted list of elements that set s contains.",
+        "cost": "cost[s] is the cost of choosing set s.",
+        "element_weight": "element_weight[e] is the weight earned when element e is covered as required.",
+        "cost_limit": "cost_limit is the most the chosen sets may cost in total.",
+        "requirement": "requirement[e] is the number of chosen sets that must contain element e.",
+        "max_sets": "max_sets is the most sets that may be chosen.",
+        "mandatory": "mandatory is a list of set indices.",
+        "coverage_cap": "coverage_cap[e] is the most chosen sets that may contain element e."
+      },
+      "choice_text": "choice index i stands for choosing set i",
+      "solution_text": "return the solution as {\"chosen\": [1 if the set is chosen else 0, for sets 0 to n_sets - 1]}",
+      "takes_choice_constraints": true,
+      "paradigms": [
+        "milp",
+        "cp",
+        "maxsat"
+      ]
+    },
+    "job_shop": {
+      "family_id": "jsp",
+      "weight": 1,
+      "objectives": {
+        "min_makespan": "Minimize the makespan: the latest completion time over all jobs.",
+        "min_weighted_completion": "Minimize the sum of weight[j] * completion time of job j over all jobs j.",
+        "min_total_tardiness": "Minimize the total tardiness: the sum over jobs j of max(0, completion time of job j - due[j]).",
+        "min_max_lateness": "Minimize the maximum lateness: the largest value over jobs j of completion time of job j - due[j], which may be negative."
+      },
+      "maximized": [],
+      "constraints": {
+        "release": "The first operation of job j must not start before release[j].",
+        "deadline": "Job j must be completed by deadline[j]: its last operation must finish at or before deadline[j].",
+        "unavailable": "Machine m cannot work during any window [begin, end) listed in unavailable[m]: an operation on machine m occupying [start, start + duration) must not overlap any of its windows, and cannot be paused around them.",
+        "precedence": "For every pair [a, b] in precedence, the first operation of job b must not start before the last operation of job a finishes.",
+        "no_wait": "Each operation after the first in a job must start exactly when the previous operation of that job finishes."
+      },
+      "settings": [
+        "a machine shop routing metal parts through lathes, mills and drills",
+        "a print shop moving orders through printing, cutting and binding",
+        "a hospital lab running patient samples through analyzers",
+        "a car repair garage moving vehicles through service bays",
+        "a semiconductor fab sending wafer lots through process tools",
+        "a furniture factory moving pieces through sawing, sanding and painting stations",
+        "a film post-production studio passing projects through editing, color and sound suites",
+        "a bakery moving dough batches through mixers, proofers and ovens",
+        "a pharmaceutical plant moving batches through granulation, pressing and coating",
+        "an aircraft maintenance hangar sending components through inspection stations",
+        "a commercial laundry moving loads through washers, dryers and pressers",
+        "a research lab running experiments through shared instruments"
+      ],
+      "field_text": {
+        "n_jobs": "n_jobs is the number of jobs, indexed 0 to n_jobs - 1.",
+        "n_machines": "n_machines is the number of machines, indexed 0 to n_machines - 1.",
+        "operations": "operations[j] is the ordered list of operations of job j, each a pair [machine, duration]: operation k of job j runs on that machine for duration consecutive time units without interruption, starting at an integer time of at least 0 and no earlier than the finish of operation k - 1 of job j; a machine processes at most one operation at a time. The completion time of job j is the finish time of its last operation.",
+        "horizon": "horizon is the time by which every operation must be finished.",
+        "weight": "weight[j] is the weight of job j's completion time.",
+        "due": "due[j] is the due date of job j.",
+        "release": "release[j] is the earliest start time of job j.",
+        "deadline": "deadline[j] is the latest completion time of job j.",
+        "unavailable": "unavailable[m] is a list of windows [begin, end) during which machine m is unavailable.",
+        "precedence": "precedence is a list of job pairs [a, b]."
+      },
+      "choice_text": "this family has no choice indices",
+      "solution_text": "return the solution as {\"start\": [[the integer start time of each operation of the job, in the order of operations[j]], for jobs 0 to n_jobs - 1]}",
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp",
+        "cp"
+      ]
+    },
+    "bin_packing": {
+      "family_id": "bpp",
+      "weight": 1,
+      "objectives": {
+        "min_bins": "Minimize the number of used bins, where a bin is used when at least one item is placed in it; every item must be placed in exactly one bin.",
+        "min_cost": "Minimize the total opening cost: the sum of open_cost[b] over the used bins b, where a bin is used when at least one item is placed in it; every item must be placed in exactly one bin.",
+        "min_max_load": "Minimize the largest bin load, where the load of bin b is the sum of size[i] over the items i placed in it; every item must be placed in exactly one bin.",
+        "max_packed_value": "Maximize the total value: the sum of value[i] over the packed items i; each item is placed in at most one bin and may be left unpacked."
+      },
+      "maximized": [
+        "max_packed_value"
+      ],
+      "constraints": {
+        "conflicts": "For every pair [i, j] of item indices in conflicts, items i and j must not be placed in the same bin.",
+        "together": "For every pair [i, j] of item indices in together, items i and j must be placed in the same bin; where items may be left unpacked, either both are packed into the same bin or both are left unpacked.",
+        "max_items_per_bin": "Each bin may hold at most max_items_per_bin items.",
+        "bin_capacity": "The sum of size[i] over the items i placed in bin b must not exceed bin_capacity[b], in addition to the common capacity.",
+        "forbidden": "For every pair [i, b] in forbidden, item i must not be placed in bin b."
+      },
+      "settings": [
+        "parcels loaded into delivery vans",
+        "virtual machines placed on physical servers",
+        "files stored on backup disks",
+        "shipping containers stacked onto rail cars",
+        "advertisements scheduled into commercial breaks",
+        "surgeries booked into operating-room days",
+        "cargo pallets loaded into trucks at a depot",
+        "songs arranged onto vinyl record sides",
+        "steel orders cut from stock bars",
+        "exam candidates seated in examination halls",
+        "batch jobs packed onto compute nodes for a night run",
+        "donated goods packed into relief crates"
+      ],
+      "field_text": {
+        "n_items": "n_items is the number of items, indexed 0 to n_items - 1.",
+        "n_bins": "n_bins is the number of bins, indexed 0 to n_bins - 1.",
+        "size": "size[i] is the size of item i.",
+        "capacity": "capacity is the most total size any one bin may hold; it always applies.",
+        "open_cost": "open_cost[b] is the cost of using bin b.",
+        "value": "value[i] is the value earned when item i is packed.",
+        "conflicts": "conflicts is a list of pairs [i, j] of item indices.",
+        "together": "together is a list of pairs [i, j] of item indices.",
+        "max_items_per_bin": "max_items_per_bin is the most items any one bin may hold.",
+        "bin_capacity": "bin_capacity[b] is the most total size bin b may hold.",
+        "forbidden": "forbidden is a list of pairs [i, b] of an item index i and a bin index b."
+      },
+      "choice_text": "choice index i stands for bin i being used, meaning at least one item is placed in bin i",
+      "solution_text": "return the solution as {\"bin\": [the bin index of the item, or -1 if the item is left unpacked, for items 0 to n_items - 1]}",
+      "takes_choice_constraints": true,
+      "paradigms": [
+        "milp",
+        "cp",
+        "maxsat"
+      ]
+    },
+    "graph_coloring": {
+      "family_id": "gcp",
+      "weight": 1,
+      "objectives": {
+        "min_colors": "Every vertex receives exactly one color from 0 to n_colors - 1 and the two vertices of every edge receive different colors; minimize the number of distinct colors used.",
+        "min_cost": "Every vertex receives exactly one color from 0 to n_colors - 1 and the two vertices of every edge receive different colors; minimize the sum of cost[v][c] over every vertex v and the color c it receives.",
+        "min_max_class_size": "Every vertex receives exactly one color from 0 to n_colors - 1 and the two vertices of every edge receive different colors; minimize the largest number of vertices that receive any one color.",
+        "max_colored_weight": "Every vertex receives at most one color from 0 to n_colors - 1 and may stay uncolored; the two vertices of an edge must not both receive the same color; maximize the sum of weight[v] over the vertices v that receive a color."
+      },
+      "maximized": [
+        "max_colored_weight"
+      ],
+      "constraints": {
+        "precolored": "For every pair [v, c] in precolored, vertex v must receive color c.",
+        "forbidden": "For every pair [v, c] in forbidden, vertex v must not receive color c.",
+        "color_capacity": "At most color_capacity[c] vertices may receive color c.",
+        "same_color": "For every pair [u, v] in same_color, vertices u and v must receive the same color; where vertices may stay uncolored, both staying uncolored also satisfies the pair.",
+        "separation": "For every triple [u, v, g] in separation where both u and v receive a color, their two color indices must differ by at least g in absolute value."
+      },
+      "settings": [
+        "university exams to timetable slots, where conflicting exams share a student",
+        "radio transmitters to frequency channels, where nearby transmitters interfere",
+        "program variables to processor registers, where simultaneously live variables conflict",
+        "conference talks to parallel sessions, where talks share a speaker or audience",
+        "sports league matches to weekends, where matches share a team or venue",
+        "chemicals to storage cabinets, where some pairs must not be stored together",
+        "aircraft to airport gates, where flights overlap in time",
+        "map regions to print colors, where neighboring regions share a border",
+        "school classes to classrooms in a time slot, where classes share a teacher",
+        "Wi-Fi access points to channels, where overlapping coverage causes interference",
+        "construction crews to work days, where jobs need the same equipment",
+        "data-center jobs to maintenance windows, where jobs depend on the same service"
+      ],
+      "field_text": {
+        "n_vertices": "n_vertices is the number of vertices, indexed 0 to n_vertices - 1.",
+        "n_colors": "n_colors is the number of available colors, indexed 0 to n_colors - 1.",
+        "edges": "edges is a list of vertex pairs [u, v] that conflict.",
+        "cost": "cost[v][c] is the cost of giving vertex v color c.",
+        "weight": "weight[v] is the weight earned when vertex v receives a color.",
+        "precolored": "precolored is a list of [vertex, color] pairs.",
+        "forbidden": "forbidden is a list of [vertex, color] pairs.",
+        "color_capacity": "color_capacity[c] is the most vertices that may receive color c.",
+        "same_color": "same_color is a list of vertex pairs [u, v].",
+        "separation": "separation is a list of triples [u, v, g] of two vertices and a minimum color gap g."
+      },
+      "choice_text": "choice index i stands for giving vertex i % n_vertices color i // n_vertices",
+      "solution_text": "return the solution as {\"color\": [the color index given each vertex, or -1 if it stays uncolored, for vertices 0 to n_vertices - 1]}",
+      "takes_choice_constraints": true,
+      "paradigms": [
+        "milp",
+        "cp",
+        "maxsat"
+      ]
+    },
+    "transportation": {
+      "family_id": "tp",
+      "weight": 1,
+      "objectives": {
+        "min_cost": "Minimize the total shipping cost: the sum of cost[s][c] * ship[s][c] over all suppliers s and customers c, with every customer c receiving exactly demand[c] units.",
+        "min_cost_fixed_charge": "Minimize the sum of cost[s][c] * ship[s][c] over all routes plus fixed_cost[s][c] for every route that is used (ship[s][c] > 0), with every customer c receiving exactly demand[c] units.",
+        "min_bottleneck_cost": "Minimize the largest cost[s][c] over the routes that are used (ship[s][c] > 0), with every customer c receiving exactly demand[c] units.",
+        "max_profit": "Maximize the profit: the sum of (price[c] - cost[s][c]) * ship[s][c] over all suppliers s and customers c; customer c may receive anything from 0 to demand[c] units in total."
+      },
+      "maximized": [
+        "max_profit"
+      ],
+      "constraints": {
+        "route_capacity": "ship[s][c] must not exceed route_capacity[s][c].",
+        "min_shipment": "Every route that is used must carry at least min_shipment units: ship[s][c] is either 0 or at least min_shipment.",
+        "max_sources": "Customer c may receive units from at most max_sources[c] different suppliers.",
+        "forbidden": "For every pair [s, c] in forbidden, nothing may be shipped from supplier s to customer c.",
+        "min_usage": "Supplier s must ship at least min_usage[s] units in total."
+      },
+      "settings": [
+        "power plants shipping coal to cities",
+        "farms shipping grain to mills",
+        "factories shipping appliances to retail stores",
+        "blood banks sending units to hospitals",
+        "quarries trucking gravel to construction sites",
+        "bottling plants supplying drinks to distribution centers",
+        "refineries shipping fuel to gas stations",
+        "regional warehouses restocking supermarkets",
+        "vaccine depots supplying clinics",
+        "sawmills shipping lumber to furniture makers",
+        "water reservoirs supplying town districts",
+        "printing plants delivering newspapers to newsstands"
+      ],
+      "field_text": {
+        "n_suppliers": "n_suppliers is the number of suppliers, indexed 0 to n_suppliers - 1.",
+        "n_customers": "n_customers is the number of customers, indexed 0 to n_customers - 1; ship[s][c], the units shipped from supplier s to customer c, is a nonnegative integer.",
+        "supply": "supply[s] is the most units supplier s can ship in total.",
+        "demand": "demand[c] is the number of units customer c needs; for every objective but max_profit customer c must receive exactly demand[c] units in total, and for max_profit at most demand[c].",
+        "cost": "cost[s][c] is the cost of shipping one unit from supplier s to customer c.",
+        "fixed_cost": "fixed_cost[s][c] is paid once if the route from supplier s to customer c is used.",
+        "price": "price[c] is the revenue for each unit delivered to customer c.",
+        "route_capacity": "route_capacity[s][c] is the most units the route from supplier s to customer c can carry.",
+        "min_shipment": "min_shipment is the smallest positive amount a route may carry.",
+        "max_sources": "max_sources[c] is the most suppliers customer c may receive from.",
+        "forbidden": "forbidden is a list of [supplier, customer] pairs.",
+        "min_usage": "min_usage[s] is the fewest units supplier s must ship in total."
+      },
+      "choice_text": "choice index i stands for using the route from supplier i // n_customers to customer i % n_customers (shipping a positive amount on it)",
+      "solution_text": "return the solution as {\"ship\": [[units shipped to each customer, for customers 0 to n_customers - 1], for suppliers 0 to n_suppliers - 1]}",
+      "takes_choice_constraints": true,
+      "paradigms": [
+        "milp",
+        "cp"
+      ]
+    },
+    "facility_location": {
+      "family_id": "flp",
+      "weight": 1,
+      "objectives": {
+        "min_total_cost": "Minimize the total cost: the sum of opening_cost[s] over the open sites s plus the sum of demand[c] * distance[s][c] over every customer c and the site s serving it.",
+        "p_median": "Open exactly p sites and minimize the total weighted distance: the sum of demand[c] * distance[s][c] over every customer c and the site s serving it.",
+        "p_center": "Open exactly p sites and minimize the largest distance[s][c] between any customer c and the site s serving it.",
+        "max_covered_demand": "Maximize the covered demand: the sum of demand[c] over the customers c whose serving site s has distance[s][c] at most coverage_radius, subject to the sum of opening_cost[s] over the open sites being at most opening_budget; customers beyond the radius are still served but not counted."
+      },
+      "maximized": [
+        "max_covered_demand"
+      ],
+      "constraints": {
+        "capacity": "The sum of demand[c] over the customers c served by site s must not exceed capacity[s].",
+        "max_sites": "At most max_sites sites may be open.",
+        "max_distance": "Every customer c must be served by a site s with distance[s][c] at most max_distance.",
+        "forbidden": "For every pair [s, c] in forbidden, customer c must not be served by site s.",
+        "must_open": "Every site listed in must_open must be open."
+      },
+      "settings": [
+        "distribution warehouses serving retail stores",
+        "ambulance stations serving city districts",
+        "schools serving residential neighborhoods",
+        "data centers serving regional user clusters",
+        "electric-vehicle charging hubs serving fleet depots",
+        "recycling plants serving collection points",
+        "clinics serving rural villages",
+        "bank branches serving business customers",
+        "regional blood banks serving hospitals",
+        "fulfillment centers serving delivery zones",
+        "fire stations serving response areas",
+        "seed depots serving farming cooperatives"
+      ],
+      "field_text": {
+        "n_sites": "n_sites is the number of candidate sites, indexed 0 to n_sites - 1; each site is open or closed, and a closed site serves no customer.",
+        "n_customers": "n_customers is the number of customers, indexed 0 to n_customers - 1; every customer is served by exactly one open site.",
+        "distance": "distance[s][c] is the distance between site s and customer c.",
+        "demand": "demand[c] is the demand of customer c.",
+        "opening_cost": "opening_cost[s] is the cost of opening site s.",
+        "opening_budget": "opening_budget is the most the open sites may cost in total.",
+        "coverage_radius": "coverage_radius is the largest distance at which a served customer counts as covered.",
+        "p": "p is the exact number of sites to open.",
+        "capacity": "capacity[s] is the most total demand site s can serve.",
+        "max_sites": "max_sites is the most sites that may be open.",
+        "max_distance": "max_distance is the largest allowed distance between a customer and its serving site.",
+        "forbidden": "forbidden is a list of [site, customer] pairs.",
+        "must_open": "must_open is a list of site indices."
+      },
+      "choice_text": "choice index i stands for opening site i",
+      "solution_text": "return the solution as {\"open\": [1 if the site is open else 0, for sites 0 to n_sites - 1], \"assign\": [the open site serving each customer, for customers 0 to n_customers - 1]}",
+      "takes_choice_constraints": true,
+      "paradigms": [
+        "milp",
+        "cp",
+        "maxsat"
+      ]
+    }
+  }
+}
