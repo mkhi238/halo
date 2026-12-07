@@ -56,7 +56,7 @@ def generate(model: str, conversations: list[list[dict]], revision: str | None) 
 def main(model: str, prompts: str, out: str, revision: str | None = None) -> None:
     rows = [json.loads(line) for line in Path(prompts).read_text().splitlines()]
     output_path = Path(out)
-    keys = [{key: row[key] for key in ("id", "set", "paradigm", "sample_id") if key in row} for row in rows]
+    keys = [{key: row[key] for key in ("id", "problem_id", "set", "paradigm", "sample_id") if key in row} for row in rows]
     if output_path.exists():
         raise FileExistsError(output_path)
     answers = generate.remote(model, [row["messages"] for row in rows], revision)
