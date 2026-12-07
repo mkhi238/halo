@@ -20,13 +20,18 @@ per_device_eval_batch_size: 1
 gradient_accumulation_steps: 8
 num_train_epochs: 2.0
 
-learning_rate: 1.0e-05
+learning_rate: 5.0e-06
 lr_scheduler_type: cosine
 warmup_steps: 10
+weight_decay: 0.075
 
-save_steps: 200
+# Early stopping by selection: Halo refuses load_best_model_at_end under EP, so only the lowest-eval-loss checkpoint is kept.
 eval_strategy: steps
-eval_steps: 100
+eval_steps: 10
+eval_on_start: true
+save_strategy: best
+metric_for_best_model: eval_loss
+greater_is_better: false
 save_total_limit: 1
 save_only_model: true
 output_dir: /mnt/halo/checkpoints/nemotron-formulation

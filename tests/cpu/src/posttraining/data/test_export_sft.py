@@ -75,13 +75,17 @@ def test_audit_keeps_pairs_and_blocks_overlapping_problem_ids(database):
 
     rows, audit = export_sft.build_export(con)
 
-    assert [(row["problem_id"], row["paradigm"]) for row in rows["eval"]] == [("holdout", "milp"), ("holdout", "cp")]
+    assert rows["val"] == []
+    assert [(row["problem_id"], row["paradigm"]) for row in rows["heldout"]] == [
+        ("holdout", "milp"),
+        ("holdout", "cp"),
+    ]
     assert [row["problem_id"] for row in rows["train"]] == ["clean"]
     assert audit["excluded_benchmark_overlap_by_table"] == {"reference": 1}
     assert audit["excluded_cross_split_overlap_problems"] == 1
     assert audit["excluded_external_problem_rows"] == {"optmath_train": 1}
     assert audit["problems_by_split_and_paradigms"] == {
-        "eval": {"cp+milp": 1},
+        "val": {},
         "heldout": {"cp+milp": 1},
         "grpo": {},
         "train": {"milp": 1},
@@ -104,6 +108,27 @@ def test_grpo_problems_export_prompts_with_instances_and_never_reach_sft(databas
     assert [message["role"] for message in rows["grpo"][0]["prompt"]] == ["system", "user"]
     assert len(rows["grpo"][0]["instances"]) == INSTANCES_PER_PROBLEM
     assert audit["files"]["grpo"]["name"] == "grpo.jsonl"
+
+
+def test_validation_comes_from_train_problems_and_never_from_the_test_problems(database):
+    _, con = database
+    assert export_sft.is_validation("p13") and not export_sft.is_validation("p0")
+    _add(con, "milp", "p13", "Route two trucks through five depots at the lowest fuel cost.", split="train")
+    _add(con, "milp", "p0", "Allocate crates to delivery vans based on weight.", split="train")
+    _add(con, "milp", "test", HELDOUT, split="eval")
+
+    rows, _ = export_sft.build_export(con)
+
+    assert [row["problem_id"] for row in rows["val"]] == ["p13"]
+    assert [row["problem_id"] for row in rows["train"]] == ["p0"]
+    assert [row["problem_id"] for row in rows["heldout"]] == ["test"]
+    assert rows["val"][0]["prompt"][-1]["role"] == "assistant"
+
+
+def test_validation_slice_is_about_val_percent_of_train_problems():
+    ids = [f"problem-{index}" for index in range(2000)]
+    share = sum(export_sft.is_validation(problem_id) for problem_id in ids) / len(ids)
+    assert share == pytest.approx(export_sft.VAL_PERCENT / 100, abs=0.03)
 
 
 def test_a_train_problem_copying_a_grpo_problem_is_excluded(database):
@@ -170,7 +195,7 @@ def test_heldout_manifest_includes_teacher_failures_and_missing_answers(database
 
     rows, _ = export_sft.build_export(con)
 
-    assert rows["eval"] == []
+    assert rows["val"] == []
     assert [row["problem_id"] for row in rows["heldout"]] == ["failure", "pending"]
     for row in rows["heldout"]:
         assert [message["role"] for message in row["prompt"]] == ["system", "user"]
@@ -192,13 +217,14 @@ def test_export_writes_complete_local_bundle(database, tmp_path):
     path, con = database
     _add(con, "milp", "heldout", HELDOUT, split="eval")
     _add(con, "milp", "train", "Allocate crates to delivery vans based on weight.", split="train")
+    _add(con, "milp", "p13", "Route two trucks through five depots at the lowest fuel cost.", split="train")
     con.execute("CHECKPOINT")
     destination = tmp_path / "dataset"
 
     audit = export_sft.export_sft(path, destination)
 
     assert json.loads((destination / "train_sft.jsonl").read_text())["problem_id"] == "train"
-    assert json.loads((destination / "eval_sft.jsonl").read_text())["problem_id"] == "heldout"
+    assert json.loads((destination / "eval_sft.jsonl").read_text())["problem_id"] == "p13"
     assert json.loads((destination / "heldout.jsonl").read_text())["problem_id"] == "heldout"
     assert (destination / "grpo.jsonl").read_text() == ""
     assert json.loads((destination / "audit.json").read_text()) == audit

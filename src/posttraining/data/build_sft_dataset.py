@@ -22,7 +22,7 @@ def package_dataset(export_dir: Path, output_dir: Path) -> None:
     )
     if not isinstance(dataset, DatasetDict):
         raise ValueError("Expected a DatasetDict with train and test splits")
-    for split, audit_split in (("train", "train"), ("test", "eval")):
+    for split, audit_split in (("train", "train"), ("test", "val")):
         actual = Counter(dataset[split]["paradigm"])
         if not actual or actual != audit["rows_by_split_and_paradigm"][audit_split]:
             raise ValueError(f"{split} counts differ from the audit: {dict(actual)}")

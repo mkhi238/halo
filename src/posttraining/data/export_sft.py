@@ -25,12 +25,16 @@ logger = logging.getLogger(__name__)
 
 EVAL_PERCENT = 10
 GRPO_PERCENT = 20
+VAL_PERCENT = 10
 SPLITS = {"train", "grpo", "eval"}
 CASE_FILES = {"eval": "heldout", "grpo": "grpo"}
-ANSWER_FILES = {"train": "train", "eval": "eval"}
+ANSWER_FILES = {"train": "train", "val": "val"}
 FILES = {
     "train": ("train_sft.jsonl", "SFT training rows: prompt plus the verified assistant answer."),
-    "eval": ("eval_sft.jsonl", "SFT validation rows, same format; Halo reads them as the test split for eval loss."),
+    "val": (
+        "eval_sft.jsonl",
+        "SFT validation rows from a held-out slice of train problems; Halo reads them as the test split for eval loss.",
+    ),
     "heldout": (
         "heldout.jsonl",
         "Our evaluation/test split: prompts plus instances for solver scoring, including problems the teacher failed.",
@@ -55,6 +59,12 @@ def split_for(problem_id: str) -> str:
     return "grpo" if bucket < EVAL_PERCENT + GRPO_PERCENT else "train"
 
 
+def is_validation(problem_id: str) -> bool:
+    """Whether a train problem is held out for SFT validation, by a hash independent of split_for."""
+    digest = hashlib.sha256(f"validation:{problem_id}".encode()).digest()
+    return int.from_bytes(digest, "big") % 100 < VAL_PERCENT
+
+
 def assign_splits(con: duckdb.DuckDBPyConnection) -> int:
     """Fill the split of every generated problem that has none and return how many were filled."""
     missing = con.execute(
@@ -68,11 +78,10 @@ def assign_splits(con: duckdb.DuckDBPyConnection) -> int:
 
 
 def _resolve_split(problem_id: str, recorded: str | None) -> str:
-    if recorded is None:
-        return split_for(problem_id)
-    if recorded not in SPLITS:
+    split = split_for(problem_id) if recorded is None else recorded
+    if split not in SPLITS:
         raise ValueError(f"{problem_id}: invalid split {recorded!r}")
-    return recorded
+    return "val" if split == "train" and is_validation(problem_id) else split
 
 
 def _load_generated_problems(con: duckdb.DuckDBPyConnection) -> dict[str, GeneratedProblem]:
@@ -143,7 +152,7 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
         if matches:
             benchmark_overlap.update(matches)
             blocked.add(problem_id)
-        elif splits[problem_id] in CASE_FILES:
+        elif splits[problem_id] != "train":
             for text in texts:
                 unseen.add(text, problem_id)
 
@@ -235,7 +244,7 @@ def export_sft(db_path: Path, output_dir: Path) -> dict:
         raise FileExistsError(f"output directory already exists: {output_dir}")
     with open_read_only(db_path) as con:
         rows, audit = build_export(con)
-    if not (rows["train"] and rows["eval"]):
+    if not (rows["train"] and rows["val"]):
         raise ValueError("SFT export requires at least one verified, audited example in both splits")
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output_dir.parent) as temp:

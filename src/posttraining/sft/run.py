@@ -1,6 +1,7 @@
 """Modal launcher for full SFT of Gemma 4 or Nemotron on the formulation dataset.
 
-Run: modal run src/posttraining/sft/run.py --model gemma --dataset-dir <build_sft_dataset output> [--max-steps 50]
+Run: modal run src/posttraining/sft/run.py --model gemma --dataset-dir <build_sft_dataset output>
+     [--run-name lr5e-6] [--settings "learning_rate=5e-6,weight_decay=0.05,max_steps=50"]
 """
 
 import os
@@ -41,6 +42,30 @@ image = (
 with image.imports():
     import whitehalo as wh
 
+Scalar = bool | int | float | str
+
+
+def _scalar(text: str) -> Scalar:
+    if text.lower() in {"true", "false"}:
+        return text.lower() == "true"
+    for kind in (int, float):
+        try:
+            return kind(text)
+        except ValueError:
+            pass
+    return text
+
+
+def parse_settings(text: str) -> list[tuple[str, Scalar]]:
+    """Parse "key=value,key=value" into typed config overrides."""
+    settings = []
+    for item in filter(None, (part.strip() for part in text.split(","))):
+        key, sep, value = item.partition("=")
+        if not sep or not key.strip() or not value.strip():
+            raise ValueError(f"--settings expects key=value pairs, got {item!r}")
+        settings.append((key.strip(), _scalar(value.strip())))
+    return settings
+
 
 @app.function(
     image=image,
@@ -49,13 +74,12 @@ with image.imports():
     secrets=[modal.Secret.from_name("huggingface-secret")],
     timeout=12 * 3600,
 )
-def train(model: str, max_steps: int, hub_model_id: str) -> int:
-    """Run Halo's SFT through whitehalo on one node and commit the Volume."""
+def train(model: str, run_name: str, settings: list[tuple[str, Scalar]], hub_model_id: str) -> int:
+    """Run Halo's SFT through whitehalo on one node, into checkpoints/<model>-<run_name>, and commit the Volume."""
     for subdir in ("hf", "hf/datasets", "tmp", "checkpoints"):
         (Path(VOLUME_ROOT) / subdir).mkdir(parents=True, exist_ok=True)
-    overrides = []
-    if max_steps:
-        overrides.append(wh.override("max_steps", max_steps))
+    overrides = [wh.override("output_dir", f"{VOLUME_ROOT}/checkpoints/{model}-{run_name}")]
+    overrides += [wh.override(key, value) for key, value in settings]
     if hub_model_id:
         overrides += [wh.override("push_to_hub", True), wh.override("hub_model_id", hub_model_id)]
     os.chdir("/workspace")
@@ -65,12 +89,15 @@ def train(model: str, max_steps: int, hub_model_id: str) -> int:
 
 
 @app.local_entrypoint()
-def main(model: str, dataset_dir: str = "", max_steps: int = 0, hub_model_id: str = "") -> None:
+def main(
+    model: str, dataset_dir: str = "", run_name: str = "formulation", settings: str = "", hub_model_id: str = ""
+) -> None:
     if model not in CONFIGS:
         raise SystemExit(f"--model must be one of {sorted(CONFIGS)}")
+    overrides = parse_settings(settings)
     if dataset_dir:
         with volume.batch_upload(force=True) as batch:
             batch.put_directory(dataset_dir, DATASET_VOLUME_PATH)
-    returncode = train.remote(model, max_steps, hub_model_id)
+    returncode = train.remote(model, run_name, overrides, hub_model_id)
     if returncode != 0:
         raise SystemExit(returncode)
