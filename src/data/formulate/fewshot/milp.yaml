@@ -31,7 +31,7 @@
         if result.status == 2:
             return {"status": "infeasible", "objective": None, "solution": None}
         bags = [int(round(v)) for v in result.x]
-        return {"status": "optimal", "objective": round(result.fun), "solution": {"bags": bags}}
+        return {"status": "optimal", "objective": float(result.fun), "solution": {"bags": bags}}
     </MODEL>
 - description: |
     A city picks community projects to fund. Project p delivers benefit `benefit[p]` and costs `price[p]`;
@@ -73,5 +73,5 @@
         if result.status == 2:
             return {"status": "infeasible", "objective": None, "solution": None}
         funded = [p for p in range(n) if result.x[p] > 0.5]
-        return {"status": "optimal", "objective": round(-result.fun), "solution": {"funded": funded}}
+        return {"status": "optimal", "objective": float(-result.fun), "solution": {"funded": funded}}
     </MODEL>
