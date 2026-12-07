@@ -12,7 +12,7 @@ from src.data.store import data_root
 logger = logging.getLogger(__name__)
 
 DDL = """
-CREATE TABLE IF NOT EXISTS evals.{paradigm} (
+CREATE TABLE IF NOT EXISTS {schema}.{paradigm} (
     run_id VARCHAR NOT NULL,
     model VARCHAR NOT NULL,
     family VARCHAR,
@@ -30,8 +30,14 @@ CREATE TABLE IF NOT EXISTS evals.{paradigm} (
 """
 DCP_BENCHMARK = "dcp_bench_open"
 UNVERIFIED_DCP = {
-    "reference_timeout", "execution_timeout", "memory_limit", "execution_error",
-    "reference_error", "infrastructure_error", "no_instance_verified", "no_answer",
+    "reference_timeout",
+    "execution_timeout",
+    "memory_limit",
+    "execution_error",
+    "reference_error",
+    "infrastructure_error",
+    "no_instance_verified",
+    "no_answer",
 }
 
 
@@ -50,11 +56,19 @@ def _read_rows(path: Path, id_key: str) -> dict[str, dict]:
 
 
 def load_results(
-    con: duckdb.DuckDBPyConnection, run_id: str, model: str, paradigm: str, results: Path, answers: Path
+    con: duckdb.DuckDBPyConnection,
+    run_id: str,
+    model: str,
+    paradigm: str,
+    results: Path,
+    answers: Path,
+    schema: str = "evals",
 ) -> int:
-    """Update one run atomically and retain independent model and benchmark responses."""
+    """Update one run atomically in the given schema and retain independent model and benchmark responses."""
     if paradigm not in ("milp", "cp"):
         raise ValueError(f"Unknown paradigm: {paradigm}")
+    if not schema.isidentifier():
+        raise ValueError(f"Invalid schema name: {schema!r}")
     id_key = "problem_id" if paradigm == "milp" else "id"
     verdicts = _read_rows(results, id_key)
     responses = _read_rows(answers, id_key)
@@ -63,7 +77,14 @@ def load_results(
     references = {}
     if paradigm == "cp":
         references = {
-            key: (family, {"model": reference, "instances": json.loads(instances), "example_solution": json.loads(example) if example else None})
+            key: (
+                family,
+                {
+                    "model": reference,
+                    "instances": json.loads(instances),
+                    "example_solution": json.loads(example) if example else None,
+                },
+            )
             for key, reference, instances, example, family in con.execute(
                 "SELECT problem_id, model, instances, example_solution, problem_type FROM eval.dcp_bench_open"
             ).fetchall()
@@ -89,16 +110,29 @@ def load_results(
                 outcome = "unverified"
             else:
                 outcome = "failed"
-        records.append((run_id, model, benchmark, key, family, solution_value, response, json.dumps(expected),
-                        outcome, reason, json.dumps(row)))
+        records.append(
+            (
+                run_id,
+                model,
+                benchmark,
+                key,
+                family,
+                solution_value,
+                response,
+                json.dumps(expected),
+                outcome,
+                reason,
+                json.dumps(row),
+            )
+        )
     con.begin()
     try:
-        con.execute("CREATE SCHEMA IF NOT EXISTS evals")
+        con.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
         for table, value_type in (("milp", "DOUBLE"), ("cp", "JSON")):
-            con.execute(DDL.format(paradigm=table, solution_type=value_type))
+            con.execute(DDL.format(schema=schema, paradigm=table, solution_type=value_type))
         con.executemany(
             f"""
-            INSERT INTO evals.{paradigm} (
+            INSERT INTO {schema}.{paradigm} (
                 run_id, model, benchmark, problem_id, family, solution_value, model_response,
                 benchmark_response, result, reason, grader_result
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -123,6 +157,7 @@ def main() -> None:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--paradigm", choices=("milp", "cp"), required=True)
+    parser.add_argument("--schema", default="evals", help="schema to import into, e.g. sft for fine-tuned models")
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--answers", type=Path, required=True)
     args = parser.parse_args()
@@ -130,8 +165,8 @@ def main() -> None:
         parser.error(f"Database does not exist: {args.db}")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     with duckdb.connect(str(args.db)) as con:
-        count = load_results(con, args.run_id, args.model, args.paradigm, args.results, args.answers)
-    logger.info("Stored %d results in evals.%s", count, args.paradigm)
+        count = load_results(con, args.run_id, args.model, args.paradigm, args.results, args.answers, args.schema)
+    logger.info("Stored %d results in %s.%s", count, args.schema, args.paradigm)
 
 
 if __name__ == "__main__":
