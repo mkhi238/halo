@@ -1,6 +1,6 @@
 """Generate answers to a prompt file with one model on one Modal GPU (vLLM, greedy, thinking off).
 
-Run: modal run src/eval/modal_generate.py --model <hf id> --prompts <prompts.jsonl> --out <answers.jsonl>
+Run: modal run src/eval/modal_generate.py --model <hf id or /mnt/halo/checkpoints/...> --prompts <prompts.jsonl> --out <answers.jsonl>
 """
 
 import json
@@ -21,13 +21,14 @@ image = (
     .env({"HF_HOME": "/cache/hf", "VLLM_USE_FLASHINFER_SAMPLER": "0"})
 )
 cache = modal.Volume.from_name("formulation-hf-cache", create_if_missing=True, version=2)
+runs = modal.Volume.from_name("halo-runs", version=2)
 
 
 @app.function(
     image=image,
     gpu="H100",
     timeout=3 * 3600,
-    volumes={"/cache": cache},
+    volumes={"/cache": cache, "/mnt/halo": runs},
     secrets=[modal.Secret.from_name("huggingface-secret")],
 )
 def generate(model: str, conversations: list[list[dict]], revision: str | None) -> list[dict]:
