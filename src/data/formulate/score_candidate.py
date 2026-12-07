@@ -59,8 +59,7 @@ for data in job["instances"]:
     signal.alarm(job["timeout"])
     try:
         out = solve(data)
-        json.dumps(out)
-        entry = {"ok": out}
+        entry = {"ok": json.loads(json.dumps(out, default=lambda value: value.tolist()))}
     except BaseException:
         entry = {"error": traceback.format_exc(limit=3)[-1500:]}
     finally:

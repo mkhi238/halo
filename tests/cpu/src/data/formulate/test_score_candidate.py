@@ -140,3 +140,19 @@ def test_nonfinite_reported_objective_fails():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+def test_numpy_values_are_reported_as_plain_numbers():
+    candidate = (
+        "import numpy as np\n"
+        "def solve(data):\n"
+        "    return {'status': 'optimal', 'objective': np.int64(7), 'solution': np.array([1, 2])}\n"
+    )
+    assert run_candidate(candidate, [{}]).results == [
+        {"ok": {"status": "optimal", "objective": 7, "solution": [1, 2]}}
+    ]
+
+
+def test_a_value_json_cannot_hold_still_fails():
+    run = run_candidate("def solve(data):\n    return {'objective': object()}\n", [{}])
+    assert "error" in run.results[0]
