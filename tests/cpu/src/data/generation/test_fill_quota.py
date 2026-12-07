@@ -1,4 +1,4 @@
-from src.data.pre_post_training.fill_quota import MIN_PASS_RATE, ROUND_PROBLEMS_CAP, VARIANTS, problems_needed
+from src.data.generation.fill_quota import MIN_PASS_RATE, ROUND_PROBLEMS_CAP, VARIANTS, problems_needed
 
 
 def test_problems_needed_covers_the_shortfall_at_the_pass_rate():

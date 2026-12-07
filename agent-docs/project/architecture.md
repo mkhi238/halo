@@ -4,7 +4,7 @@ Map of the formulation project: post-train a language model with SFT then offlin
 
 ## Code
 
-All project code lives in `src/` (Python and YAML only); nothing in `halo/` is edited. `src/posttraining/` is reserved for the SFT and GRPO code.
+All project code lives in `src/` (Python and YAML only); nothing in `halo/` is edited. `src/posttraining/` holds the SFT and GRPO code.
 
 - `src/data/` — the data phase: builds and stores data, trains nothing. Pipeline: framework → numbers → story → formulation → scoring.
   - `generate_problem_framework/` — step 1: picks a family (weights), one objective (uniform) and 1-5 constraints. `families.json` holds every family's objectives, constraints (name, plain meaning, data keys), weight, paradigms and `family_id`; `family_catalog.py` loads it; `problem_types.py` has Spec, Instance, Result, Problem; `generate_problem_framework.py` has `sample_family` and `sample_spec`.
@@ -15,10 +15,12 @@ All project code lives in `src/` (Python and YAML only); nothing in `halo/` is e
   - `story/describe.py` — Mistral writes each problem's description (setting, style); rejects ones missing a backticked data key.
   - `formulate/` — `formulate.py` (DeepSeek on Nebius writes `solve(data)` per paradigm, few-shot from `fewshot/`, one repair attempt; only variants with no candidate in that paradigm are pending), `score_candidate.py` (bubblewrap sandbox, 20 s per instance, passed / failed / unverified), `response_format.py` (answer parsing).
   - `llm/` — `llm.py` (OpenAI-compatible calls, `spend.calls` ledger, per-provider stop and cap), `llm_providers.yaml`, `llm_job_pool.py` (thread pool for the paid jobs).
-  - `pre_post_training/` — `evaluate_data_generator.py` (read-only report), `check_database.py` (row counts and references), `export_sft.py` and `build_sft_dataset.py` (audited train/validation chats), `rescore_milp.py`, `fill_quota.py` (generate until a paradigm has its quota), `outside_problems.py`, `migrate_schemas.py` (one-time old-to-new schema copy), `sources.py` and `sources.yaml` (pinned external files).
-  - `store.py` — data root (`$FORMULATION_DATA_ROOT`, default `~/formulation-data`) and the DuckDB connection.
+  - `generation/` — `fill_quota.py` (generate until each family has its quota), `outside_problems.py` (OptMATH-Train rows kept when generated code reproduces the stated optimum).
+  - `maintenance/` — `evaluate_data_generator.py` (read-only report), `check_database.py` (row counts and references), `rescore_milp.py` (re-score passed MILP candidates).
+  - `store.py` — data root (`$FORMULATION_DATA_ROOT`, default `~/formulation-data`), the DuckDB connection and `open_read_only` (a snapshot that holds no lock).
   - `hub.py` (planned) — push datasets to HF dataset repos. `external.py` (planned) — re-verify external datasets.
-- `src/eval/` — `eval_benchmarks.py` (loads the `eval` schema), `score_benchmarks.py` (scores benchmark objectives from a saved answer file), `compare_base_models.py`, `modal_generate.py` (vLLM on one Modal H100, 16,384 new tokens), `dcp_bench.py` (public CP prompts, official DCP grader), `results.py` (imports MILP grades into `evals.milp`, CP into `evals.cp`).
+- `src/posttraining/` — `data/export_sft.py` (assigns each problem to train 70% / grpo 20% / eval 10% by a hash of its id, `--assign-splits` stores it; writes `train_sft.jsonl`, `eval_sft.jsonl`, `heldout.jsonl`, `grpo.jsonl` and `audit.json`), `data/build_sft_dataset.py` (packages the SFT files as the train/test folder Halo reads), `sft/run.py` (Modal launcher: `--model gemma|nemotron`, 8× B200, Halo's SFT script), `sft/gemma/` and `sft/nemotron/` (full-SFT YAML configs), `grpo/` (empty).
+- `src/eval/` — `sources.py` and `sources.yaml` (pinned benchmark files), `benchmark_overlap.py` (exact and near-duplicate description index against the benchmarks), `eval_benchmarks.py` (loads the `eval` schema), `score_benchmarks.py` (scores benchmark objectives from a saved answer file), `compare_base_models.py`, `modal_generate.py` (vLLM on one Modal H100, 16,384 new tokens), `dcp_bench.py` (public CP prompts, official DCP grader), `results.py` (imports MILP grades into `evals.milp`, CP into `evals.cp`).
 - `tests/cpu/src/` — CPU tests mirroring `src/`, one folder per package (`/tests` runs them); `data/families/test_<family>.py` checks each family's constraints, MILP = CP = brute force, and binding specs.
 
 ## Notes, skills, submission
@@ -31,7 +33,7 @@ All project code lives in `src/` (Python and YAML only); nothing in `halo/` is e
 - `~/.codex/AGENTS.md` (outside the repo) — Codex's pointer to these notes and the style rules.
 - `skills/update/SKILL.md` — the `/update` skill (refreshes history.md and this map).
 - `skills/tests/SKILL.md` — the `/tests` skill (runs `tests/cpu/src/`, all or one part).
-- `skills/evaluate-data-generator/` — the `/evaluate-data-generator` skill; it runs `src/data/pre_post_training/evaluate_data_generator.py` (read-only report per paradigm and run: yield, repair, failure kinds, cost; test `tests/cpu/src/data/pre_post_training/test_evaluate_data_generator.py`).
+- `skills/evaluate-data-generator/` — the `/evaluate-data-generator` skill; it runs `src/data/maintenance/evaluate_data_generator.py` (read-only report per paradigm and run: yield, repair, failure kinds, cost; test `tests/cpu/src/data/maintenance/test_evaluate_data_generator.py`).
 - `competition/submission.yaml` — submission manifest.
 - `competition/SUBMISSION.md` — one-page submission description.
 
@@ -43,7 +45,7 @@ All project code lives in `src/` (Python and YAML only); nothing in `halo/` is e
 - `spend` schema: `calls` (ts, provider, model, purpose, tokens_in, tokens_out, cost_usd, ok, error), one row per finished API call; provider spend is its sum.
 - One DuckDB file, `formulation.duckdb`, at `$FORMULATION_DATA_ROOT` (scratch dir on a large disk, outside the repo). No data, checkpoints or files over 10 MB in git.
 - Datasets and eval benchmarks go to HuggingFace dataset repos, private until Mukund says to publish.
-- Schema `problem_frameworks`: `problems` (problem_id, family_id, family, objective, constraints JSON, source, split) and `instances` (instance_id, problem_id, data JSON, status, true_optimum, reference_solution). family_id: jsp, ap, ppp, ikp, scp, bpp, gcp, tp, flp.
+- Schema `problem_frameworks`: `problems` (problem_id, family_id, family, objective, constraints JSON, source, split: train, grpo or eval) and `instances` (instance_id, problem_id, data JSON, status, true_optimum, reference_solution). family_id: jsp, ap, ppp, ikp, scp, bpp, gcp, tp, flp.
 - Schema `problem_samples`: `descriptions` (problem_id, variant, setting, style, model, text, tokens, cost; one story serves every paradigm) and `candidates` (candidate_id, problem_id, variant, paradigm, attempt, model, code, outcome, failure_reason, tokens, cost; unique on problem_id, variant, paradigm, attempt).
 - The old `milp`, `cp`, `maxsat` schemas were migrated on 2026-12-06 (backup `~/formulation-data/backups-pre-migration.duckdb`).
 - Candidate format: `<PARADIGM>MILP|CP|MAXSAT</PARADIGM><MODEL>def solve(data): ...</MODEL>`, returning `{"status", "objective", "solution"}`.

@@ -26,13 +26,12 @@ def package_dataset(export_dir: Path, output_dir: Path) -> None:
         actual = Counter(dataset[split]["paradigm"])
         if not actual or actual != audit["rows_by_split_and_paradigm"][audit_split]:
             raise ValueError(f"{split} counts differ from the audit: {dict(actual)}")
-        if "sample_id" in dataset[split].column_names:
-            keys = set()
-            for row in dataset[split]:
-                key = sample_id(row["paradigm"], row["problem_id"], row["variant"])
-                if key != row["sample_id"] or key in keys:
-                    raise ValueError(f"{split} has a mismatched or duplicate sample ID: {key}")
-                keys.add(key)
+        keys = set()
+        for row in dataset[split]:
+            key = sample_id(row["paradigm"], row["problem_id"], row["variant"])
+            if key != row["sample_id"] or key in keys:
+                raise ValueError(f"{split} has a mismatched or duplicate sample ID: {key}")
+            keys.add(key)
     if overlap := set(dataset["train"]["problem_id"]) & set(dataset["test"]["problem_id"]):
         raise ValueError(f"{len(overlap)} problem IDs overlap across Halo splits")
     output_dir.parent.mkdir(parents=True, exist_ok=True)

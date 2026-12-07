@@ -10,10 +10,9 @@ import duckdb
 from src.data.generate_numbers.generate_numbers import INSTANCES_PER_PROBLEM
 from src.data.generate_problem_framework.family_catalog import FAMILIES
 from src.data.paradigms import PARADIGMS
-from src.data.pre_post_training.evaluate_data_generator import open_read_only
 from src.data.problem_frameworks.problem_store import TABLES as FRAMEWORK_TABLES
 from src.data.problem_samples.sample_store import TABLES as SAMPLE_TABLES
-from src.data.store import data_root
+from src.data.store import database_path, open_read_only
 
 CHECKS = {
     "orphan_instances": "SELECT count(*) FROM problem_frameworks.instances i ANTI JOIN problem_frameworks.problems p USING (problem_id)",
@@ -60,7 +59,7 @@ def audit_store(con: duckdb.DuckDBPyConnection) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=data_root() / "formulation.duckdb")
+    parser.add_argument("--db", type=Path, default=database_path())
     args = parser.parse_args()
     with open_read_only(args.db) as con:
         audit = audit_store(con)

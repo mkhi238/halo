@@ -1,7 +1,7 @@
 import duckdb
 import pytest
 
-from src.data.pre_post_training import evaluate_data_generator as evaluate
+from src.data.maintenance import evaluate_data_generator as evaluate
 from src.data.problem_samples.sample_store import ensure_problem_samples
 
 
@@ -78,17 +78,6 @@ def test_descriptions_without_a_cost_do_not_break_the_report(con):
     metrics = {m["run"]: m for m in evaluate.run_metrics(con, "milp")}
     assert metrics["outside"]["describe_cost"] == 0
     assert "| outside | 1 | 1 (100.0%) |" in evaluate.report(con)
-
-
-def test_open_read_only_reads_a_snapshot_and_leaves_the_database_unchanged(tmp_path):
-    path = tmp_path / "formulation.duckdb"
-    with duckdb.connect(str(path)) as writer:
-        writer.execute("CREATE TABLE t AS SELECT 1 AS x")
-    with evaluate.open_read_only(path) as snapshot:
-        assert snapshot.execute("SELECT x FROM t").fetchall() == [(1,)]
-        snapshot.execute("INSERT INTO t VALUES (2)")
-    with duckdb.connect(str(path), read_only=True) as reader:
-        assert reader.execute("SELECT count(*) FROM t").fetchone()[0] == 1
 
 
 if __name__ == "__main__":

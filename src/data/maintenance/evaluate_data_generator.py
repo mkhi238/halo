@@ -2,20 +2,15 @@
 
 import argparse
 import logging
-import shutil
-import tempfile
-from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 
 import duckdb
 
 from src.data.paradigms import PARADIGMS
-from src.data.store import data_root
+from src.data.store import database_path, open_read_only
 
 logger = logging.getLogger(__name__)
 
-SNAPSHOT_ATTEMPTS = 5
 RUN_PATTERN = r"^(.*)-\d+$"
 FAILURE_KINDS = (
     ("format", "answer not in the required format"),
@@ -206,48 +201,9 @@ def report(con: duckdb.DuckDBPyConnection) -> str:
     return "\n\n".join(sections)
 
 
-def _file_version(path: Path) -> tuple[int, int, int, int] | None:
-    try:
-        status = path.stat()
-    except FileNotFoundError:
-        return None
-    return status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
-
-
-@contextmanager
-def open_read_only(path: Path):
-    """Read a stable database and WAL copy without holding a lock on the live writer."""
-    with tempfile.TemporaryDirectory() as tmp:
-        copy = Path(tmp) / path.name
-        wal = path.with_name(path.name + ".wal")
-        copied_wal = copy.with_name(wal.name)
-        for _ in range(SNAPSHOT_ATTEMPTS):
-            before = (_file_version(path), _file_version(wal))
-            if before[0] is None:
-                raise FileNotFoundError(path)
-            shutil.copyfile(path, copy)
-            if before[1] is None:
-                copied_wal.unlink(missing_ok=True)
-            else:
-                try:
-                    shutil.copyfile(wal, copied_wal)
-                except FileNotFoundError:
-                    continue
-            if before == (_file_version(path), _file_version(wal)):
-                break
-        else:
-            raise RuntimeError(f"DuckDB kept changing during snapshot; retry after the current writes settle: {path}")
-        logger.info("Snapshot of the database taken %s", datetime.now().isoformat("T", "seconds"))
-        con = duckdb.connect(str(copy))
-        try:
-            yield con
-        finally:
-            con.close()
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=data_root() / "formulation.duckdb")
+    parser.add_argument("--db", type=Path, default=database_path())
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     with open_read_only(args.db) as con:

@@ -3,12 +3,13 @@
 Run: modal run src/posttraining/sft/run.py --model gemma --dataset-dir <build_sft_dataset output> [--max-steps 50]
 """
 
-import subprocess
+import os
 from pathlib import Path
 
 import modal
 
 HALO_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
+WHITEHALO = "whitehalo==1.3.0"
 GPUS = 8
 VOLUME_ROOT = "/mnt/halo"
 DATASET_VOLUME_PATH = "data/sft"
@@ -23,7 +24,7 @@ volume = modal.Volume.from_name("halo-runs", create_if_missing=True, version=2)
 image = (
     modal.Image.from_registry(HALO_IMAGE)
     .entrypoint([])
-    .run_commands("pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12'")
+    .run_commands(f"pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12' '{WHITEHALO}'")
     .env(
         {
             "CUDA_DEVICE_MAX_CONNECTIONS": "1",
@@ -32,10 +33,13 @@ image = (
             "HF_DATASETS_CACHE": f"{VOLUME_ROOT}/hf/datasets",
             "TMPDIR": f"{VOLUME_ROOT}/tmp",
             "HALO_DATA_ROOT": VOLUME_ROOT,
+            "HALO_IN_CONTAINER": "1",
         }
     )
     .add_local_dir(CONFIG_DIR, "/configs", ignore=["**/*.py", "**/__pycache__"])
 )
+with image.imports():
+    import whitehalo as wh
 
 
 @app.function(
@@ -46,21 +50,16 @@ image = (
     timeout=12 * 3600,
 )
 def train(model: str, max_steps: int, hub_model_id: str) -> int:
-    """Run Halo's SFT script under torchrun on one node and commit the Volume."""
+    """Run Halo's SFT through whitehalo on one node and commit the Volume."""
     for subdir in ("hf", "hf/datasets", "tmp", "checkpoints"):
         (Path(VOLUME_ROOT) / subdir).mkdir(parents=True, exist_ok=True)
-    command = [
-        "torchrun",
-        f"--nproc_per_node={GPUS}",
-        "scripts/training/sft.py",
-        f"/configs/{CONFIGS[model]}",
-        f"--output_dir={VOLUME_ROOT}/checkpoints/{model}-formulation",
-    ]
+    overrides = []
     if max_steps:
-        command.append(f"--max_steps={max_steps}")
+        overrides.append(wh.override("max_steps", max_steps))
     if hub_model_id:
-        command += ["--push_to_hub=true", f"--hub_model_id={hub_model_id}"]
-    result = subprocess.run(command, cwd="/workspace", check=False)
+        overrides += [wh.override("push_to_hub", True), wh.override("hub_model_id", hub_model_id)]
+    os.chdir("/workspace")
+    result = wh.sft(wh.config_file(Path(f"/configs/{CONFIGS[model]}")), nproc=GPUS, overrides=overrides)
     volume.commit()
     return result.returncode
 

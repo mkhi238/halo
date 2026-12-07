@@ -8,12 +8,12 @@ import random
 import re
 
 from src.data.formulate.formulate import MAX_TOKENS, MODEL, PROVIDER, build_request, fewshot_messages
-from src.data.formulate.response_format import SYSTEM_PROMPT, extract_code
+from src.data.formulate.response_format import SYSTEM_PROMPT, extract_code, format_answer
 from src.data.formulate.score_candidate import run_candidate
 from src.data.llm.llm import chat
 from src.data.llm.llm_job_pool import run_jobs
-from src.data.pre_post_training.export_sft import benchmark_index
-from src.data.store import connect, data_root
+from src.data.store import data_root, database_path, open_read_only
+from src.eval.benchmark_overlap import benchmark_index
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ def convert_row(row_id: int, question: str, answer: float) -> dict | None:
         "prompt": [
             *messages[:1],
             {"role": "user", "content": request},
-            {"role": "assistant", "content": f"<PARADIGM>MILP</PARADIGM>\n<MODEL>{code}</MODEL>"},
+            {"role": "assistant", "content": format_answer("milp", code)},
         ],
     }
 
@@ -142,7 +142,7 @@ def main() -> None:
             if len(row["input"]) <= MAX_QUESTION_CHARS and math.isfinite(answer):
                 jobs[f"{SOURCE}-{row_id}"] = (row_id, row["input"], answer)
     jobs = dict(rng.sample(list(jobs.items()), min(args.count, len(jobs))))
-    with connect() as con:
+    with open_read_only(database_path()) as con:
         index, _ = benchmark_index(con)
     kept = overlapping = 0
     with out_path.open("a") as out:

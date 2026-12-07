@@ -4,9 +4,7 @@ import argparse
 import hashlib
 import json
 import logging
-import re
 import tempfile
-import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,22 +12,22 @@ from pathlib import Path
 import duckdb
 
 from src.data.formulate.formulate import SYSTEM_PROMPT, build_request
+from src.data.formulate.response_format import format_answer
 from src.data.generate_numbers.generate_numbers import INSTANCES_PER_PROBLEM
 from src.data.generate_problem_framework.family_catalog import FAMILIES
 from src.data.paradigms import PARADIGMS
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
-from src.data.pre_post_training.evaluate_data_generator import open_read_only
-from src.data.pre_post_training.sources import load_sources
 from src.data.problem_samples.sample_ids import sample_id
-from src.data.store import data_root
+from src.data.store import database_path, open_read_only
+from src.eval.benchmark_overlap import MIN_JACCARD, NGRAM_SIZE, DescriptionIndex, benchmark_index
 
 logger = logging.getLogger(__name__)
 
 EVAL_PERCENT = 10
 GRPO_PERCENT = 20
 SPLITS = {"train", "grpo", "eval"}
-NGRAM_SIZE = 5
-MIN_JACCARD = 0.8
+CASE_FILES = {"eval": "heldout", "grpo": "grpo"}
+ANSWER_FILES = {"train": "train", "eval": "eval"}
 FILES = {
     "train": ("train_sft.jsonl", "SFT training rows: prompt plus the verified assistant answer."),
     "eval": ("eval_sft.jsonl", "SFT validation rows, same format; Halo reads them as the test split for eval loss."),
@@ -47,69 +45,6 @@ class GeneratedProblem:
     objective: str
     constraints: list[str]
     instances: list[dict]
-
-
-def _description_words(text: str) -> tuple[str, ...]:
-    return tuple(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold()))
-
-
-def _ngrams(words: tuple[str, ...]) -> set[tuple[str, ...]]:
-    return {words[i : i + NGRAM_SIZE] for i in range(len(words) - NGRAM_SIZE + 1)}
-
-
-class DescriptionIndex:
-    """Index normalized exact text and high-overlap word n-grams."""
-
-    def __init__(self) -> None:
-        self.exact: dict[tuple[str, ...], set[str]] = defaultdict(set)
-        self.sizes: list[tuple[str, int]] = []
-        self.postings: dict[tuple[str, ...], list[int]] = defaultdict(list)
-
-    def add(self, text: str, source: str) -> None:
-        words = _description_words(text)
-        if not words:
-            raise ValueError(f"empty description in {source}")
-        self.exact[words].add(source)
-        grams = _ngrams(words)
-        row_id = len(self.sizes)
-        self.sizes.append((source, len(grams)))
-        for gram in grams:
-            self.postings[gram].append(row_id)
-
-    def find(self, text: str) -> set[str]:
-        words = _description_words(text)
-        matches = set(self.exact.get(words, ()))
-        grams = _ngrams(words)
-        shared = Counter(row_id for gram in grams for row_id in self.postings.get(gram, ()))
-        for row_id, intersection in shared.items():
-            source, size = self.sizes[row_id]
-            if intersection / (len(grams) + size - intersection) >= MIN_JACCARD:
-                matches.add(source)
-        return matches
-
-
-def benchmark_index(con: duckdb.DuckDBPyConnection) -> tuple[DescriptionIndex, dict[str, int]]:
-    expected = {name: source["rows"] for name, source in load_sources("eval").items()}
-    tables = sorted(
-        table
-        for (table,) in con.execute("SELECT table_name FROM duckdb_tables() WHERE schema_name = 'eval'").fetchall()
-    )
-    missing = expected.keys() - set(tables)
-    if not expected or missing:
-        raise ValueError(f"benchmark audit requires all pinned eval tables; missing {sorted(missing)}")
-
-    counts = {}
-    index = DescriptionIndex()
-    for table in tables:
-        identifier = '"' + table.replace('"', '""') + '"'
-        descriptions = con.execute(f"SELECT description FROM eval.{identifier}").fetchall()
-        size = len(descriptions)
-        if not size or (table in expected and size != expected[table]):
-            raise ValueError(f"benchmark audit found {size} rows in eval.{table}, expected {expected.get(table)}")
-        counts[table] = size
-        for (description,) in descriptions:
-            index.add(description, table)
-    return index, counts
 
 
 def split_for(problem_id: str) -> str:
@@ -132,10 +67,12 @@ def assign_splits(con: duckdb.DuckDBPyConnection) -> int:
     return len(missing)
 
 
-def _resolve_split(problem_id: str, recorded: set[str]) -> str:
-    if len(recorded) > 1 or recorded - SPLITS:
-        raise ValueError(f"{problem_id}: inconsistent or invalid splits {sorted(recorded)}")
-    return next(iter(recorded)) if recorded else split_for(problem_id)
+def _resolve_split(problem_id: str, recorded: str | None) -> str:
+    if recorded is None:
+        return split_for(problem_id)
+    if recorded not in SPLITS:
+        raise ValueError(f"{problem_id}: invalid split {recorded!r}")
+    return recorded
 
 
 def _load_generated_problems(con: duckdb.DuckDBPyConnection) -> dict[str, GeneratedProblem]:
@@ -176,7 +113,7 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
     """Build the training splits, generated evaluation cases, and leakage audit."""
     benchmarks, benchmark_counts = benchmark_index(con)
     problems = _load_generated_problems(con)
-    recorded: dict[str, set[str]] = defaultdict(set)
+    recorded: dict[str, str] = {}
     descriptions: dict[str, list[str]] = defaultdict(list)
     external = Counter()
     for problem_id, split, source in con.execute(
@@ -185,7 +122,7 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
         if source != "generated":
             external[source] += 1
         elif split is not None:
-            recorded[problem_id].add(split)
+            recorded[problem_id] = split
     for problem_id, text in con.execute(
         "SELECT p.problem_id, d.text FROM problem_frameworks.problems p"
         " JOIN problem_samples.descriptions d USING (problem_id) WHERE p.source = 'generated'"
@@ -195,7 +132,7 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
         descriptions[problem_id].append(text)
 
     splits = {
-        problem_id: _resolve_split(problem_id, recorded[problem_id])
+        problem_id: _resolve_split(problem_id, recorded.get(problem_id))
         for problem_id in recorded.keys() | descriptions.keys()
     }
     benchmark_overlap = Counter()
@@ -206,7 +143,7 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
         if matches:
             benchmark_overlap.update(matches)
             blocked.add(problem_id)
-        elif splits[problem_id] in {"eval", "grpo"}:
+        elif splits[problem_id] in CASE_FILES:
             for text in texts:
                 unseen.add(text, problem_id)
 
@@ -215,7 +152,7 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
         for problem_id, texts in descriptions.items()
         if splits[problem_id] == "train" and problem_id not in blocked and any(unseen.find(text) for text in texts)
     }
-    rows: dict[str, list[dict]] = {"train": [], "eval": [], "heldout": [], "grpo": []}
+    rows: dict[str, list[dict]] = {name: [] for name in FILES}
     for paradigm in PARADIGMS:
         candidates = con.execute(
             """
@@ -255,22 +192,19 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
                 ],
             }
             split = splits[problem_id]
-            if split in {"eval", "grpo"}:
+            if split in CASE_FILES:
                 case = {
                     **row,
                     "objective": problem.objective,
                     "constraints": problem.constraints,
                     "instances": problem.instances,
                 }
-                rows["heldout" if split == "eval" else "grpo"].append(case)
-            if code is not None and split != "grpo":
+                rows[CASE_FILES[split]].append(case)
+            if code is not None and split in ANSWER_FILES:
                 if not code.strip():
                     raise ValueError(f"{paradigm}/{problem_id}/{variant}: passed candidate has empty code")
-                answer = {
-                    "role": "assistant",
-                    "content": f"<PARADIGM>{paradigm.upper()}</PARADIGM>\n<MODEL>{code}</MODEL>",
-                }
-                rows[split].append({**row, "prompt": [*row["prompt"], answer]})
+                answer = {"role": "assistant", "content": format_answer(paradigm, code)}
+                rows[ANSWER_FILES[split]].append({**row, "prompt": [*row["prompt"], answer]})
 
     audit = {
         "files": {split: {"name": name, "contents": note} for split, (name, note) in FILES.items()},
@@ -318,7 +252,7 @@ def export_sft(db_path: Path, output_dir: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, default=data_root() / "formulation.duckdb")
+    parser.add_argument("--db", type=Path, default=database_path())
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--assign-splits", action="store_true", help="fill missing problem splits in the DB and exit")
     args = parser.parse_args()

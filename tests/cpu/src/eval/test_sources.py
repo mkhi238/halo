@@ -3,7 +3,7 @@ import hashlib
 import pytest
 import yaml
 
-from src.data.pre_post_training.sources import SOURCES_FILE, fetch, load_sources
+from src.eval.sources import SOURCES_FILE, fetch, load_sources
 
 
 def _source(tmp_path, body: bytes) -> dict:

@@ -4,10 +4,10 @@ import json
 import duckdb
 import pytest
 
-from src.data.pre_post_training.sources import fetch, load_sources
 from src.data.store import connect, data_root
 from src.eval import eval_benchmarks
 from src.eval.eval_benchmarks import PARSERS, build_eval_schema, parse_benchmark
+from src.eval.sources import fetch, load_sources
 
 
 def _write_jsonl(path, records):

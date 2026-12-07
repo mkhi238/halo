@@ -9,8 +9,8 @@ from pathlib import Path
 
 import duckdb
 
-from src.data.pre_post_training.sources import fetch, load_sources
 from src.data.store import connect
+from src.eval.sources import fetch, load_sources
 
 logger = logging.getLogger(__name__)
 

@@ -4,9 +4,10 @@ import duckdb
 import pytest
 
 from src.data.generate_numbers.generate_numbers import INSTANCES_PER_PROBLEM
-from src.data.pre_post_training import export_sft
 from src.data.problem_frameworks.problem_store import ensure_problem_frameworks
 from src.data.problem_samples.sample_store import ensure_problem_samples
+from src.eval import benchmark_overlap
+from src.posttraining.data import export_sft
 
 BENCHMARK = (
     "The repair depot dispatches crews from five stations to inspect electrical equipment across a group of "
@@ -24,7 +25,7 @@ def database(tmp_path, monkeypatch):
         assert group == "eval"
         return {"reference": {"rows": 1}}
 
-    monkeypatch.setattr(export_sft, "load_sources", load_sources)
+    monkeypatch.setattr(benchmark_overlap, "load_sources", load_sources)
     with duckdb.connect(str(path)) as con:
         con.execute("CREATE SCHEMA eval")
         con.execute("CREATE TABLE eval.reference (description VARCHAR)")
@@ -142,7 +143,7 @@ def test_an_invalid_split_blocks_export(database):
     _, con = database
     _add(con, "milp", "odd", "Generated text.", split="validation")
 
-    with pytest.raises(ValueError, match="odd: inconsistent or invalid splits"):
+    with pytest.raises(ValueError, match="odd: invalid split 'validation'"):
         export_sft.build_export(con)
 
 

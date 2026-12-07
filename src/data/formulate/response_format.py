@@ -22,6 +22,11 @@ SYSTEM_PROMPT = (
 ANSWER_PATTERN = re.compile(r"<PARADIGM>\s*(\w+)\s*</PARADIGM>\s*<MODEL>(.*?)</MODEL>", re.DOTALL)
 
 
+def format_answer(paradigm: str, code: str) -> str:
+    """The answer text a formulation is trained on, in the form extract_code reads back."""
+    return f"<PARADIGM>{paradigm.upper()}</PARADIGM>\n<MODEL>{code}</MODEL>"
+
+
 def extract_code(text: str, paradigm: str) -> str | None:
     """The code of the answer, or None when the answer is malformed or names another paradigm."""
     match = ANSWER_PATTERN.search(text)

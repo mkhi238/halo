@@ -5,18 +5,17 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
-from src.data.formulate.score_candidate import FAILED, PASSED, score_candidate
+from src.data.formulate.score_candidate import FAILED, score_candidate
 from src.data.generate_problem_framework.problem_types import Spec
-from src.data.pre_post_training.evaluate_data_generator import open_read_only
 from src.data.problem_frameworks.problem_store import get_instances
-from src.data.store import connect, data_root
+from src.data.store import connect, data_root, database_path, open_read_only
 
 logger = logging.getLogger(__name__)
 
 
 def failing_candidate_ids(workers: int) -> list[str]:
-    """Candidate ids of passed MILP candidates that do not pass a fresh scoring."""
-    with open_read_only(data_root() / "formulation.duckdb") as con:
+    """Candidate ids of passed MILP candidates that fail a fresh scoring; a timeout stays unverified, not failed."""
+    with open_read_only(database_path()) as con:
         rows = con.execute(
             """
             SELECT c.candidate_id, c.problem_id, c.code, p.family, p.objective, p.constraints
@@ -26,14 +25,14 @@ def failing_candidate_ids(workers: int) -> list[str]:
         ).fetchall()
         instances = {pid: get_instances(con, pid) for pid in {row[1] for row in rows}}
 
-    def rescore(row: tuple) -> bool:
+    def fails(row: tuple) -> bool:
         candidate_id, pid, code, family, objective, constraints = row
         spec = Spec(objective, tuple(json.loads(constraints)))
-        return score_candidate(family, spec, instances[pid], code).outcome == PASSED
+        return score_candidate(family, spec, instances[pid], code).outcome == FAILED
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        kept = list(pool.map(rescore, rows))
-    return [row[0] for row, ok in zip(rows, kept, strict=True) if not ok]
+        failed = list(pool.map(fails, rows))
+    return [row[0] for row, bad in zip(rows, failed, strict=True) if bad]
 
 
 def main() -> None:
@@ -45,7 +44,9 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     ids = failing_candidate_ids(args.workers)
-    (data_root() / "logs" / "rescore_milp_failing.json").write_text(json.dumps(ids))
+    logs = data_root() / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / "rescore_milp_failing.json").write_text(json.dumps(ids))
     logger.info("%d passed MILP candidates fail under default settings", len(ids))
     if args.apply and ids:
         with connect() as con:

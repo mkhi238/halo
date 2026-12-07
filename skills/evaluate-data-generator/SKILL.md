@@ -9,7 +9,7 @@ Read only; changes nothing. From the repo root:
 
 ```bash
 uv run -q --no-project --python 3.12 --with duckdb --with pyyaml --with numpy --with scipy --with ortools --with python-sat --with httpx \
-  python -m src.data.pre_post_training.evaluate_data_generator
+  python -m src.data.maintenance.evaluate_data_generator
 ```
 
 `--db PATH` picks another database (default `$FORMULATION_DATA_ROOT/formulation.duckdb`). The script always reads a copy of the database (never the live file, so it cannot block generation) and prints the snapshot time.

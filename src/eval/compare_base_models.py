@@ -28,10 +28,9 @@ from src.data.formulate.score_candidate import (
 from src.data.generate_problem_framework.family_catalog import FAMILIES
 from src.data.generate_problem_framework.problem_types import Instance, Result, Spec
 from src.data.paradigms.solver_status import OPTIMAL
-from src.data.pre_post_training.evaluate_data_generator import open_read_only
 from src.data.problem_frameworks.problem_store import get_instances
 from src.data.problem_samples.sample_ids import sample_id
-from src.data.store import data_root
+from src.data.store import database_path, open_read_only
 from src.eval.score_benchmarks import matches_answer
 
 logger = logging.getLogger(__name__)
@@ -258,7 +257,7 @@ def main() -> None:
         rows = []
         use_live_generated = args.held_out is None and args.per_family > 0
         if args.per_benchmark > 0 or use_live_generated:
-            with open_read_only(data_root() / "formulation.duckdb") as con:
+            with open_read_only(database_path()) as con:
                 if args.per_benchmark > 0:
                     rows += benchmark_prompts(con, args.per_benchmark, args.seed)
                 if use_live_generated:
@@ -277,7 +276,7 @@ def main() -> None:
     if not prompts:
         raise ValueError("Prompt file is empty")
     needs_db = any("instances" not in row and "answer" not in row for row in prompts)
-    with open_read_only(data_root() / "formulation.duckdb") if needs_db else nullcontext() as con:
+    with open_read_only(database_path()) if needs_db else nullcontext() as con:
         for path in args.answers:
             answers = index_answers(prompts, list(map(json.loads, path.read_text().splitlines())))
             totals = score(prompts, answers, con)
