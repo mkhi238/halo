@@ -11,6 +11,10 @@ LIBRARY_RULES = {
         "objective."
     ),
 }
+INLINE_NUMBERS_TEXT = (
+    "All numbers are in the statement. The function receives a dictionary with the key 'question' "
+    "containing that statement"
+)
 SYSTEM_PROMPT = (
     "You are an expert in optimization modeling. Given a problem statement, you write a Python function "
     "`solve(data)` that builds an exact model of the problem in the requested paradigm, solves it, and returns "

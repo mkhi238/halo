@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from src.data.formulate.response_format import LIBRARY_RULES, SYSTEM_PROMPT, extract_code
+from src.data.formulate.response_format import INLINE_NUMBERS_TEXT, LIBRARY_RULES, SYSTEM_PROMPT, extract_code
 from src.data.formulate.score_candidate import FAILED, PASSED, UNVERIFIED, WHOLE_RUN_TIMEOUT, run_candidate
 
 if TYPE_CHECKING:
@@ -131,8 +131,7 @@ def request_answer(client: httpx.Client, model: str, seed: int, max_tokens: int,
     """Request one deterministic MILP completion without sending benchmark answer fields."""
     task = (
         f"{problem['description']}\n\nRequested paradigm: MILP. {LIBRARY_RULES['milp']}\n"
-        "All numbers are in the statement. The function receives a dictionary with the key 'question' "
-        "containing that statement. Return the solution as None."
+        f"{INLINE_NUMBERS_TEXT}. Return the solution as None."
     )
     response = client.post(
         "chat/completions",
