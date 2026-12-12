@@ -12,11 +12,11 @@ NGRAM_SIZE = 5
 MIN_JACCARD = 0.8
 
 
-def _description_words(text: str) -> tuple[str, ...]:
+def description_words(text: str) -> tuple[str, ...]:
     return tuple(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold()))
 
 
-def _ngrams(words: tuple[str, ...]) -> set[tuple[str, ...]]:
+def ngrams(words: tuple[str, ...]) -> set[tuple[str, ...]]:
     return {words[i : i + NGRAM_SIZE] for i in range(len(words) - NGRAM_SIZE + 1)}
 
 
@@ -29,20 +29,20 @@ class DescriptionIndex:
         self.postings: dict[tuple[str, ...], list[int]] = defaultdict(list)
 
     def add(self, text: str, source: str) -> None:
-        words = _description_words(text)
+        words = description_words(text)
         if not words:
             raise ValueError(f"empty description in {source}")
         self.exact[words].add(source)
-        grams = _ngrams(words)
+        grams = ngrams(words)
         row_id = len(self.sizes)
         self.sizes.append((source, len(grams)))
         for gram in grams:
             self.postings[gram].append(row_id)
 
     def find(self, text: str) -> set[str]:
-        words = _description_words(text)
+        words = description_words(text)
         matches = set(self.exact.get(words, ()))
-        grams = _ngrams(words)
+        grams = ngrams(words)
         shared = Counter(row_id for gram in grams for row_id in self.postings.get(gram, ()))
         for row_id, intersection in shared.items():
             source, size = self.sizes[row_id]
