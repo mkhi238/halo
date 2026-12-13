@@ -1,7 +1,14 @@
 import pytest
 
 from src.data.formulate import score_candidate as solve
-from src.data.formulate.score_candidate import FAILED, PASSED, UNVERIFIED, run_candidate, score_candidate
+from src.data.formulate.score_candidate import (
+    FAILED,
+    PASSED,
+    UNVERIFIED,
+    run_candidate,
+    score_candidate,
+    unsafe_code_reason,
+)
 from src.data.generate_problem_framework.problem_types import Instance, Result, Spec
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
 
@@ -40,6 +47,17 @@ def test_ignoring_a_constraint_fails():
     assert verdict.outcome == FAILED
 
 
+def test_feedback_shows_the_failing_instance_and_what_the_code_returned_but_never_the_optimum():
+    wrong = CORRECT.replace('banned = {tuple(p) for p in data["forbidden"]}', "banned = set()")
+    verdict = score_candidate(FAMILY, SPEC, INSTANCES, wrong)
+    assert "expected 6" in verdict.reason
+    assert verdict.feedback.startswith("on this instance your model returned objective 2.0, which is not the optimum")
+    assert '"forbidden": [[1, 1]]' in verdict.feedback
+    assert "6" not in verdict.feedback and "expected" not in verdict.feedback
+    alone = score_candidate(FAMILY, SPEC, INSTANCES[:1], wrong)
+    assert alone.feedback == "your model returned objective 2.0, which is not the optimum of the stated problem"
+
+
 def test_reported_objective_must_match_the_solution():
     lying = CORRECT.replace('"objective": best[0]', '"objective": 6').replace('"assign": best[1]', '"assign": [1, 0]')
     assert score_candidate(FAMILY, SPEC, INSTANCES, lying).outcome == FAILED
@@ -65,7 +83,8 @@ def test_swallowed_time_limit_is_still_a_timeout():
     assert score_candidate(FAMILY, SPEC, INSTANCES[:1], swallowing, 1).outcome == UNVERIFIED
 
 
-def test_printed_dicts_and_a_hard_exit_are_scored_not_raised():
+def test_printed_dicts_and_a_hard_exit_are_scored_not_raised(monkeypatch):
+    monkeypatch.setattr(solve, "unsafe_code_reason", lambda _: None)
     forged = 'import os\ndef solve(data):\n    print({"x": 1})\n    print(\'{"results": []}\')\n    os._exit(1)\n'
     verdict = score_candidate(FAMILY, SPEC, INSTANCES, forged)
     assert verdict.outcome == FAILED and verdict.reason.startswith("crash")
@@ -74,6 +93,7 @@ def test_printed_dicts_and_a_hard_exit_are_scored_not_raised():
 
 
 def test_whole_run_timeout_keeps_an_earlier_failure(monkeypatch):
+    monkeypatch.setattr(solve, "unsafe_code_reason", lambda _: None)
     monkeypatch.setattr(solve, "RUN_SLACK_S", 2)
     wrong_then_hang = (
         CORRECT
@@ -121,6 +141,7 @@ def solve(data):
 
 
 def test_candidate_cannot_read_host_files_or_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(solve, "unsafe_code_reason", lambda _: None)
     marker = tmp_path / "host-only"
     marker.write_text("private")
     monkeypatch.setenv("FORMULATION_TEST_SECRET", "private")
@@ -156,3 +177,63 @@ def test_numpy_values_are_reported_as_plain_numbers():
 def test_a_value_json_cannot_hold_still_fails():
     run = run_candidate("def solve(data):\n    return {'objective': object()}\n", [{}])
     assert "error" in run.results[0]
+
+
+def test_without_the_solution_check_only_status_and_objective_count():
+    code = "def solve(data):\n    return {'status': 'optimal', 'objective': 6, 'solution': None}\n"
+    instance = (Instance({"question": "text"}, Result(OPTIMAL, 6, None)),)
+
+    assert score_candidate(FAMILY, SPEC, instance, code, check_solution=False).outcome == PASSED
+    checked = (Instance(FEASIBLE, Result(OPTIMAL, 6, None)),)
+    assert score_candidate(FAMILY, SPEC, checked, code).outcome == FAILED
+    wrong = (Instance({"question": "text"}, Result(OPTIMAL, 7, None)),)
+    assert score_candidate(FAMILY, SPEC, wrong, code, check_solution=False).outcome == FAILED
+
+
+def test_a_solver_float_that_is_a_whole_number_counts_as_that_integer():
+    floats = CORRECT.replace('"solution": {"assign": best[1]}', '"solution": {"assign": [a + 1e-9 for a in best[1]]}')
+    halves = CORRECT.replace('"solution": {"assign": best[1]}', '"solution": {"assign": [a + 0.5 for a in best[1]]}')
+    assert score_candidate(FAMILY, SPEC, INSTANCES, floats).outcome == PASSED
+    assert score_candidate(FAMILY, SPEC, INSTANCES, halves).outcome == FAILED
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("import os\ndef solve(data): return None\n", "disallowed import: os"),
+        ("import sys\ndef solve(data): return None\n", "disallowed import: sys"),
+        ("from subprocess import run\ndef solve(data): return None\n", "disallowed import: subprocess"),
+        ("def solve(data):\n    return open('/etc/passwd').read()\n", "disallowed builtin call: open"),
+        ("def solve(data):\n    return __import__('os').listdir()\n", "disallowed builtin call: __import__"),
+        ("def solve(data):\n    return eval('1 + 1')\n", "disallowed builtin call: eval"),
+        ("def solve(data):\n    return ().__class__.__bases__[0].__subclasses__()\n", "disallowed attribute access"),
+        ("def solve(data):\n    return __builtins__\n", "disallowed name: __builtins__"),
+        ("def solve(data):\n    return getattr(solve, '__globals__')\n", "disallowed getattr"),
+        ("def solve(data):\n    g = getattr\n    return g(solve, 'x')\n", "disallowed getattr"),
+        ("def solve(data):\n    name = 'x'\n    return getattr(solve, name)\n", "disallowed getattr"),
+    ],
+)
+def test_unsafe_candidate_code_is_rejected_before_execution(code, expected):
+    assert expected in (unsafe_code_reason(code) or "")
+    run = run_candidate(code, [{}])
+    assert run.results == []
+    assert run.error is not None and run.error.startswith("rejected:") and expected in run.error
+
+
+def test_harness_removes_job_dict_from_main_globals(monkeypatch):
+    monkeypatch.setattr(solve, "unsafe_code_reason", lambda _: None)
+    probe = "import sys\ndef solve(data):\n    return 'job' in vars(sys.modules['__main__'])\n"
+    assert run_candidate(probe, [{}]).results == [{"ok": False}]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from __future__ import annotations\ndef solve(data): return None\n",
+        "import warnings\nwarnings.filterwarnings('ignore')\ndef solve(data): return None\n",
+        "import json, random\nfrom typing_extensions import TypedDict\ndef solve(data): return None\n",
+        "def solve(data):\n    res = data\n    return getattr(res, 'fun', None)\n",
+    ],
+)
+def test_harmless_candidate_code_passes_the_filter(code):
+    assert unsafe_code_reason(code) is None

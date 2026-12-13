@@ -22,8 +22,8 @@ mistral:
 nebius:
   base_url: https://api.tokenfactory.nebius.com/v1
   key_env: NEBIUS_API_KEY
-  stop_usd: 80
-  cap_usd: 100
+  stop_usd: 114
+  cap_usd: 115
   models:
     # https://nebius.com/models/deepseek-ai/DeepSeek-V4.1-Flash-1017
     deepseek-ai/DeepSeek-V4.1-Flash-1017:
@@ -41,3 +41,17 @@ nebius:
       input_usd_per_1m: 0.15
       output_usd_per_1m: 0.50
       price_verified: true
+
+openrouter:
+  base_url: https://openrouter.ai/api/v1
+  key_env: OPENROUTER_API_KEY
+  stop_usd: 42
+  cap_usd: 44
+  models:
+    # https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017; hosts range $0.02-0.60 in, $0.20-2.40 out. max_price
+    # routes only to hosts at or under these prices, so the ledger's price is a ceiling.
+    deepseek/deepseek-v4.1-flash-1017:
+      input_usd_per_1m: 0.10
+      output_usd_per_1m: 0.50
+      price_verified: true
+      request: {reasoning: {enabled: false}, provider: {max_price: {prompt: 0.10, completion: 0.50}}}

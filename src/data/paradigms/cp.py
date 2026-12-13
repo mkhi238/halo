@@ -6,9 +6,13 @@ from collections.abc import Callable
 import numpy as np
 from ortools.sat.python import cp_model
 
+from src.data.generate_numbers import aircraft_landing as aircraft_landing_numbers
 from src.data.generate_numbers import assignment as assignment_numbers
 from src.data.generate_numbers import bin_packing as bin_packing_numbers
+from src.data.generate_numbers import cutting_stock as cutting_stock_numbers
+from src.data.generate_numbers import diet as diet_numbers
 from src.data.generate_numbers import facility_location as facility_location_numbers
+from src.data.generate_numbers import flow_shop as flow_shop_numbers
 from src.data.generate_numbers import graph_coloring as graph_coloring_numbers
 from src.data.generate_numbers import job_shop as job_shop_numbers
 from src.data.generate_numbers import knapsack as knapsack_numbers
@@ -542,6 +546,380 @@ def solve_facility_location(data: dict, spec: Spec) -> Result:
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
 
+def solve_tsp(data: dict, spec: Spec) -> Result:
+    n, cost = data["n_cities"], data["cost"]
+    model = cp_model.CpModel()
+    arc = {(i, j): model.NewBoolVar(f"arc_{i}_{j}") for i in range(n) for j in range(n) if i != j}
+    model.AddCircuit([(i, j, literal) for (i, j), literal in arc.items()])
+    position = [model.NewIntVar(0, n - 1, f"position_{c}") for c in range(n)]
+    model.Add(position[0] == 0)
+    for (i, j), literal in arc.items():
+        if j != 0:
+            model.Add(position[j] == position[i] + 1).OnlyEnforceIf(literal)
+    if "forbidden" in spec.constraints:
+        for i, j in data["forbidden"]:
+            model.Add(arc[i, j] == 0)
+    if "precedence" in spec.constraints:
+        for a, b in data["precedence"]:
+            model.Add(position[a] < position[b])
+    if "must_follow" in spec.constraints:
+        for i, j in data["must_follow"]:
+            model.Add(arc[i, j] == 1)
+    if spec.objective == "min_cost":
+        model.Minimize(sum(cost[i][j] * literal for (i, j), literal in arc.items()))
+    else:
+        longest = model.NewIntVar(0, max(map(max, cost)), "longest")
+        for (i, j), literal in arc.items():
+            model.Add(longest >= cost[i][j]).OnlyEnforceIf(literal)
+        model.Minimize(longest)
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
+    solver.parameters.num_workers = 1
+    status = solver.Solve(model)
+    if status == cp_model.INFEASIBLE:
+        return Result(INFEASIBLE, None, None)
+    if status != cp_model.OPTIMAL:
+        raise TimeoutError(f"tsp CP ended with status {solver.StatusName(status)}")
+    tour = sorted(range(n), key=lambda c: solver.Value(position[c]))
+    return Result(OPTIMAL, int(round(solver.ObjectiveValue())), {"tour": tour})
+
+
+def solve_network_flow(data: dict, spec: Spec) -> Result:
+    n, capacity = data["n_nodes"], data["capacity"]
+    model = cp_model.CpModel()
+    flow = [[model.NewIntVar(0, capacity[i][j], f"flow_{i}_{j}") for j in range(n)] for i in range(n)]
+    used = [[model.NewBoolVar(f"used_{i}_{j}") for j in range(n)] for i in range(n)]
+    for i, j in itertools.product(range(n), repeat=2):
+        model.Add(flow[i][j] <= capacity[i][j] * used[i][j])
+        if "min_shipment" in spec.constraints:
+            model.Add(flow[i][j] >= data["min_shipment"] * used[i][j])
+    net = [sum(flow[i]) - sum(flow[j][i] for j in range(n)) for i in range(n)]
+    if spec.objective == "max_flow":
+        for i in range(n):
+            if i not in (data["source"], data["sink"]):
+                model.Add(net[i] == 0)
+        model.Maximize(net[data["source"]])
+    else:
+        for i in range(n):
+            model.Add(net[i] == data["supply"][i])
+        model.Minimize(sum(data["cost"][i][j] * flow[i][j] for i in range(n) for j in range(n)))
+    if "node_capacity" in spec.constraints:
+        for i in range(n):
+            model.Add(sum(flow[j][i] for j in range(n)) <= data["node_capacity"][i])
+    if "max_arcs" in spec.constraints:
+        model.Add(sum(v for row in used for v in row) <= data["max_arcs"])
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
+    solver.parameters.num_workers = 1
+    # The default LP relaxation cannot bound max flow with min shipments; level 2 proves it in milliseconds.
+    solver.parameters.linearization_level = 2
+    status = solver.Solve(model)
+    if status == cp_model.INFEASIBLE:
+        return Result(INFEASIBLE, None, None)
+    if status != cp_model.OPTIMAL:
+        raise TimeoutError(f"network_flow CP ended with status {solver.StatusName(status)}")
+    solution = {"flow": [[int(solver.Value(v)) for v in row] for row in flow]}
+    return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
+
+
+def solve_diet(data: dict, spec: Spec) -> Result:
+    n, m, content = data["n_foods"], data["n_nutrients"], data["content"]
+    model = cp_model.CpModel()
+    bounds = [diet_numbers.serving_bound(data, spec, f) for f in range(n)]
+    servings = [model.NewIntVar(0, bounds[f], f"servings_{f}") for f in range(n)]
+    eaten = [model.NewBoolVar(f"eaten_{f}") for f in range(n)]
+    for f in range(n):
+        model.Add(servings[f] >= 1).OnlyEnforceIf(eaten[f])
+        model.Add(servings[f] == 0).OnlyEnforceIf(eaten[f].Not())
+    totals = [sum(content[f][k] * servings[f] for f in range(n)) for k in range(m)]
+    for k in range(m):
+        model.Add(totals[k] >= data["requirement"][k])
+    if "max_servings" in spec.constraints:
+        for f in range(n):
+            model.Add(servings[f] <= data["max_servings"][f])
+    if "nutrient_cap" in spec.constraints:
+        for k in range(m):
+            model.Add(totals[k] <= data["nutrient_cap"][k])
+    if "min_variety" in spec.constraints:
+        model.Add(sum(eaten) >= data["min_variety"])
+    if "exclusive" in spec.constraints:
+        for a, b in data["exclusive"]:
+            model.AddBoolOr([eaten[a].Not(), eaten[b].Not()])
+    if "total_servings" in spec.constraints:
+        model.Add(sum(servings) <= data["serving_limit"])
+    spent = sum(data["cost"][f] * servings[f] for f in range(n))
+    if spec.objective == "max_nutrient":
+        model.Add(spent <= data["budget"])
+        model.Maximize(totals[0])
+    else:
+        model.Minimize(spent if spec.objective == "min_cost" else sum(servings))
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
+    solver.parameters.num_workers = 1
+    status = solver.Solve(model)
+    if status == cp_model.INFEASIBLE:
+        return Result(INFEASIBLE, None, None)
+    if status != cp_model.OPTIMAL:
+        raise TimeoutError(f"diet CP ended with status {solver.StatusName(status)}")
+    solution = {"servings": [int(solver.Value(v)) for v in servings]}
+    return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
+
+
+def solve_aircraft_landing(data: dict, spec: Spec) -> Result:
+    n, target = data["n_planes"], data["target"]
+    model = cp_model.CpModel()
+    times = [model.NewIntVar(data["earliest"][p], data["latest"][p], f"landing_{p}") for p in range(n)]
+    span = aircraft_landing_numbers.horizon(data)
+    gap = model.NewIntVar(0, span, "gap")
+    ordered = "separation" in spec.constraints or spec.objective == "max_min_gap"
+    for a, b in itertools.combinations(range(n), 2) if ordered else ():
+        before = model.NewBoolVar(f"before_{a}_{b}")
+        first_gap = data["separation"][a][b] if "separation" in spec.constraints else 0
+        second_gap = data["separation"][b][a] if "separation" in spec.constraints else 0
+        model.Add(times[b] >= times[a] + first_gap).OnlyEnforceIf(before)
+        model.Add(times[a] >= times[b] + second_gap).OnlyEnforceIf(before.Not())
+        if spec.objective == "max_min_gap":
+            model.Add(times[b] - times[a] >= gap).OnlyEnforceIf(before)
+            model.Add(times[a] - times[b] >= gap).OnlyEnforceIf(before.Not())
+    if "fixed_order" in spec.constraints:
+        for p in range(n - 1):
+            model.Add(times[p + 1] >= times[p] + 1)
+    if "precedence" in spec.constraints:
+        for a, b in data["precedence"]:
+            model.Add(times[b] >= times[a] + 1)
+    late = [model.NewBoolVar(f"late_{p}") for p in range(n)]
+    for p in range(n):
+        model.Add(times[p] <= target[p]).OnlyEnforceIf(late[p].Not())
+    if "max_late" in spec.constraints:
+        model.Add(sum(late) <= data["max_late"])
+    if "max_delay" in spec.constraints:
+        for p in range(n):
+            model.Add(times[p] - target[p] <= data["max_delay"])
+    if spec.objective == "max_min_gap":
+        model.Maximize(gap)
+    elif spec.objective == "min_makespan":
+        makespan = model.NewIntVar(0, max(data["latest"]), "makespan")
+        model.AddMaxEquality(makespan, times)
+        model.Minimize(makespan)
+    else:
+        early = [model.NewIntVar(0, span, f"early_{p}") for p in range(n)]
+        tardy = [model.NewIntVar(0, span, f"tardy_{p}") for p in range(n)]
+        for p in range(n):
+            model.Add(early[p] >= target[p] - times[p])
+            model.Add(tardy[p] >= times[p] - target[p])
+        model.Minimize(sum(data["early_penalty"][p] * early[p] + data["late_penalty"][p] * tardy[p] for p in range(n)))
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
+    solver.parameters.num_workers = 1
+    status = solver.Solve(model)
+    if status == cp_model.INFEASIBLE:
+        return Result(INFEASIBLE, None, None)
+    if status != cp_model.OPTIMAL:
+        raise TimeoutError(f"aircraft_landing CP ended with status {solver.StatusName(status)}")
+    solution = {"landing": [int(solver.Value(t)) for t in times]}
+    return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
+
+
+def solve_facility_dispersion(data: dict, spec: Spec) -> Result:
+    n, distance = data["n_sites"], data["distance"]
+    pairs = list(itertools.combinations(range(n), 2))
+    model = cp_model.CpModel()
+    open_ = [model.NewBoolVar(f"open_{s}") for s in range(n)]
+    model.Add(sum(open_) == data["p"])
+    if "forbidden_pairs" in spec.constraints:
+        for a, b in data["forbidden_pairs"]:
+            model.AddBoolOr([open_[a].Not(), open_[b].Not()])
+    if "must_open" in spec.constraints:
+        for s in data["must_open"]:
+            model.Add(open_[s] == 1)
+    if "site_budget" in spec.constraints:
+        model.Add(sum(data["cost"][s] * open_[s] for s in range(n)) <= data["budget"])
+    if "min_distance" in spec.constraints:
+        for a, b in pairs:
+            if distance[a][b] < data["min_distance"]:
+                model.AddBoolOr([open_[a].Not(), open_[b].Not()])
+    if "region_cap" in spec.constraints:
+        for r in set(data["region"]):
+            model.Add(sum(open_[s] for s in range(n) if data["region"][s] == r) <= data["region_cap"])
+    if spec.objective == "max_min":
+        nearest = model.NewIntVar(0, max(max(row) for row in distance), "nearest")
+        for a, b in pairs:
+            model.Add(nearest <= distance[a][b]).OnlyEnforceIf([open_[a], open_[b]])
+        model.Maximize(nearest)
+    else:
+        both = {pair: model.NewBoolVar(f"both_{pair[0]}_{pair[1]}") for pair in pairs}
+        for (a, b), flag in both.items():
+            model.AddImplication(flag, open_[a])
+            model.AddImplication(flag, open_[b])
+        model.Maximize(sum(distance[a][b] * flag for (a, b), flag in both.items()))
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
+    solver.parameters.num_workers = 1
+    status = solver.Solve(model)
+    if status == cp_model.INFEASIBLE:
+        return Result(INFEASIBLE, None, None)
+    if status != cp_model.OPTIMAL:
+        raise TimeoutError(f"facility_dispersion CP ended with status {solver.StatusName(status)}")
+    solution = {"selected": [s for s in range(n) if solver.Value(open_[s])]}
+    return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
+
+
+def solve_flow_shop(data: dict, spec: Spec) -> Result:
+    n, m, processing = data["n_jobs"], data["n_machines"], data["processing"]
+    span = flow_shop_numbers.horizon(data)
+    model = cp_model.CpModel()
+    start = [[model.NewIntVar(0, span, f"start_{j}_{k}") for k in range(m)] for j in range(n)]
+    end = [[start[j][k] + processing[j][k] for k in range(m)] for j in range(n)]
+    for k in range(m):
+        model.AddNoOverlap(
+            [model.NewIntervalVar(start[j][k], processing[j][k], end[j][k], f"op_{j}_{k}") for j in range(n)]
+        )
+    for j in range(n):
+        for k in range(m - 1):
+            if "no_wait" in spec.constraints:
+                model.Add(start[j][k + 1] == end[j][k])
+            else:
+                model.Add(start[j][k + 1] >= end[j][k])
+    if "permutation" in spec.constraints:
+        for a, b in itertools.combinations(range(n), 2):
+            first = model.NewBoolVar(f"first_{a}_{b}")
+            for k in range(m):
+                model.Add(start[b][k] >= end[a][k]).OnlyEnforceIf(first)
+                model.Add(start[a][k] >= end[b][k]).OnlyEnforceIf(first.Not())
+    if "release" in spec.constraints:
+        for j in range(n):
+            model.Add(start[j][0] >= data["release"][j])
+    if "deadline" in spec.constraints:
+        for j in range(n):
+            model.Add(end[j][-1] <= data["deadline"][j])
+    if "precedence" in spec.constraints:
+        for a, b in data["precedence"]:
+            for k in range(m):
+                model.Add(start[b][k] >= end[a][k])
+    completion = [end[j][-1] for j in range(n)]
+    if spec.objective == "min_makespan":
+        makespan = model.NewIntVar(0, span, "makespan")
+        for c in completion:
+            model.Add(makespan >= c)
+        model.Minimize(makespan)
+    elif spec.objective == "min_total_completion":
+        model.Minimize(sum(completion))
+    else:
+        tardy = [model.NewIntVar(0, span, f"tardy_{j}") for j in range(n)]
+        for j in range(n):
+            model.Add(tardy[j] >= completion[j] - data["due"][j])
+        model.Minimize(sum(tardy))
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
+    solver.parameters.num_workers = 1
+    status = solver.Solve(model)
+    if status == cp_model.INFEASIBLE:
+        return Result(INFEASIBLE, None, None)
+    if status != cp_model.OPTIMAL:
+        raise TimeoutError(f"flow_shop CP ended with status {solver.StatusName(status)}")
+    solution = {"start": [[int(solver.Value(v)) for v in row] for row in start]}
+    return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
+
+
+def solve_unit_commitment(data: dict, spec: Spec) -> Result:
+    n, horizon = data["n_units"], data["n_periods"]
+    units, periods = range(n), range(horizon)
+    model = cp_model.CpModel()
+    on = [[model.NewBoolVar(f"on_{u}_{t}") for t in periods] for u in units]
+    start = [[model.NewBoolVar(f"start_{u}_{t}") for t in periods] for u in units]
+    output = [[model.NewIntVar(0, data["max_output"][u], f"output_{u}_{t}") for t in periods] for u in units]
+    for u, t in itertools.product(units, periods):
+        model.Add(output[u][t] >= data["min_output"][u] * on[u][t])
+        model.Add(output[u][t] <= data["max_output"][u] * on[u][t])
+        model.Add(start[u][t] >= on[u][t] - (on[u][t - 1] if t else 0))
+    for t in periods:
+        model.Add(sum(output[u][t] for u in units) >= data["demand"][t])
+    if "reserve" in spec.constraints:
+        for t in periods:
+            model.Add(sum(data["max_output"][u] * on[u][t] for u in units) >= data["demand"][t] + data["reserve"][t])
+    if "ramp" in spec.constraints:
+        for u, t in itertools.product(units, periods):
+            change = output[u][t] - (output[u][t - 1] if t else 0)
+            model.Add(change <= data["ramp"][u])
+            model.Add(change >= -data["ramp"][u])
+    if "must_run" in spec.constraints:
+        for u, t in itertools.product(data["must_run"], periods):
+            model.Add(on[u][t] == 1)
+    if spec.objective == "min_startups":
+        model.Minimize(sum(v for row in start for v in row))
+    elif spec.objective == "min_units_on":
+        model.Minimize(sum(v for row in on for v in row))
+    else:
+        model.Minimize(
+            sum(
+                data["fixed_cost"][u] * on[u][t]
+                + data["unit_cost"][u] * output[u][t]
+                + data["startup_cost"][u] * start[u][t]
+                for u, t in itertools.product(units, periods)
+            )
+        )
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
+    solver.parameters.num_workers = 1
+    status = solver.Solve(model)
+    if status == cp_model.INFEASIBLE:
+        return Result(INFEASIBLE, None, None)
+    if status != cp_model.OPTIMAL:
+        raise TimeoutError(f"unit_commitment CP ended with status {solver.StatusName(status)}")
+    solution = {"output": [[int(solver.Value(v)) for v in row] for row in output]}
+    return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
+
+
+def solve_cutting_stock(data: dict, spec: Spec) -> Result:
+    n, length, demand = data["n_items"], data["length"], data["demand"]
+    rolls = [(s, k) for s in range(data["n_stocks"]) for k in range(cutting_stock_numbers.roll_bound(data))]
+    model = cp_model.CpModel()
+    used = {r: model.NewBoolVar(f"used_{r[0]}_{r[1]}") for r in rolls}
+    cut = {r: [model.NewIntVar(0, demand[i], f"cut_{r[0]}_{r[1]}_{i}") for i in range(n)] for r in rolls}
+    holds = {r: [model.NewBoolVar(f"holds_{r[0]}_{r[1]}_{i}") for i in range(n)] for r in rolls}
+    for (s, k), pieces in cut.items():
+        model.Add(sum(length[i] * pieces[i] for i in range(n)) <= data["stock_length"][s] * used[s, k])
+        for i in range(n):
+            model.Add(pieces[i] <= demand[i] * holds[s, k][i])
+            model.Add(pieces[i] >= holds[s, k][i])
+        if k:
+            model.AddImplication(used[s, k], used[s, k - 1])
+    for i in range(n):
+        model.Add(sum(cut[r][i] for r in rolls) == demand[i])
+    if "piece_limit" in spec.constraints:
+        for r in rolls:
+            model.Add(sum(cut[r]) <= data["piece_limit"])
+    if "stock_limit" in spec.constraints:
+        for s in range(data["n_stocks"]):
+            model.Add(sum(used[r] for r in rolls if r[0] == s) <= data["stock_limit"][s])
+    if "incompatible" in spec.constraints:
+        for r in rolls:
+            for a, b in data["incompatible"]:
+                model.AddBoolOr([holds[r][a].Not(), holds[r][b].Not()])
+    if "max_types" in spec.constraints:
+        for r in rolls:
+            model.Add(sum(holds[r]) <= data["max_types"])
+    weight = {
+        "min_rolls": [1] * data["n_stocks"],
+        "min_cost": data.get("stock_cost"),
+        "min_waste": data["stock_length"],
+    }
+    model.Minimize(sum(weight[spec.objective][r[0]] * used[r] for r in rolls))
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
+    solver.parameters.num_workers = 1
+    status = solver.Solve(model)
+    if status == cp_model.INFEASIBLE:
+        return Result(INFEASIBLE, None, None)
+    if status != cp_model.OPTIMAL:
+        raise TimeoutError(f"cutting_stock CP ended with status {solver.StatusName(status)}")
+    chosen = [{"stock": r[0], "cuts": [int(solver.Value(v)) for v in cut[r]]} for r in rolls if solver.Value(used[r])]
+    objective = int(round(solver.ObjectiveValue()))
+    if spec.objective == "min_waste":
+        objective -= sum(d * size for d, size in zip(demand, length, strict=True))
+    return Result(OPTIMAL, objective, {"rolls": chosen})
+
+
 SOLVERS = {
     "assignment": solve_assignment,
     "production_planning": solve_production_planning,
@@ -552,4 +930,12 @@ SOLVERS = {
     "graph_coloring": solve_graph_coloring,
     "transportation": solve_transportation,
     "facility_location": solve_facility_location,
+    "tsp": solve_tsp,
+    "network_flow": solve_network_flow,
+    "diet": solve_diet,
+    "aircraft_landing": solve_aircraft_landing,
+    "facility_dispersion": solve_facility_dispersion,
+    "flow_shop": solve_flow_shop,
+    "unit_commitment": solve_unit_commitment,
+    "cutting_stock": solve_cutting_stock,
 }

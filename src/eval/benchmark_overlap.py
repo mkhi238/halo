@@ -27,6 +27,7 @@ class DescriptionIndex:
         self.exact: dict[tuple[str, ...], set[str]] = defaultdict(set)
         self.sizes: list[tuple[str, int]] = []
         self.postings: dict[tuple[str, ...], list[int]] = defaultdict(list)
+        self.word_sets: list[tuple[str, frozenset[str]]] = []
 
     def add(self, text: str, source: str) -> None:
         words = description_words(text)
@@ -36,8 +37,21 @@ class DescriptionIndex:
         grams = ngrams(words)
         row_id = len(self.sizes)
         self.sizes.append((source, len(grams)))
+        self.word_sets.append((source, frozenset(words)))
         for gram in grams:
             self.postings[gram].append(row_id)
+
+    def find_word_overlap(self, text: str, min_jaccard: float = 0.45) -> set[str]:
+        """Sources whose unique-word Jaccard similarity with `text` meets or exceeds `min_jaccard`."""
+        words = frozenset(description_words(text))
+        if not words:
+            return set()
+        matches: set[str] = set()
+        for source, other in self.word_sets:
+            inter = len(words & other)
+            if inter and inter / (len(words) + len(other) - inter) >= min_jaccard:
+                matches.add(source)
+        return matches
 
     def find(self, text: str) -> set[str]:
         words = description_words(text)

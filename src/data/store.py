@@ -1,5 +1,6 @@
-"""The project's data root and its DuckDB database."""
+"""The project's data root, its DuckDB database and the atomic writing of export folders."""
 
+import json
 import logging
 import os
 import shutil
@@ -69,3 +70,16 @@ def open_read_only(path: Path):
             yield con
         finally:
             con.close()
+
+
+def write_export(files: dict[str, list[dict]], audit: dict, output_dir: Path) -> None:
+    """Write each JSONL file and audit.json into a staged folder, then rename it to output_dir in one step."""
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output_dir.parent) as temp:
+        staged = Path(temp) / "export"
+        staged.mkdir()
+        for name, rows in files.items():
+            with (staged / name).open("w", encoding="utf-8") as file:
+                file.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+        (staged / "audit.json").write_text(json.dumps(audit, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        staged.rename(output_dir)

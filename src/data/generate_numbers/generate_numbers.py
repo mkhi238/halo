@@ -9,7 +9,7 @@ import numpy as np
 from src.data.generate_numbers import NUMBER_MODULES
 from src.data.generate_problem_framework.family_catalog import FAMILIES, FamilyInfo
 from src.data.generate_problem_framework.generate_problem_framework import sample_family, sample_spec
-from src.data.generate_problem_framework.problem_types import Instance, Problem, Spec
+from src.data.generate_problem_framework.problem_types import Instance, Problem, Spec, same_objective
 from src.data.paradigms.ground_truth import ReferenceDisagreement, solve_instance
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
 from src.data.problem_frameworks.problem_store import ensure_problem_frameworks, write_problem
@@ -23,7 +23,7 @@ MAX_ATTEMPTS = 20
 SPEC_ATTEMPTS = 20
 
 
-def _sample_instance(rng: np.random.Generator, family: FamilyInfo, spec: Spec, tiny: bool) -> Instance:
+def sample_instance(rng: np.random.Generator, family: FamilyInfo, spec: Spec, tiny: bool) -> Instance:
     numbers = NUMBER_MODULES[family.name]
     feasible = not (numbers.supports_infeasible(spec) and rng.random() < INFEASIBLE_RATE)
     data = numbers.sample(rng, spec, numbers.sample_size(rng, tiny), feasible)
@@ -38,17 +38,20 @@ def _sample_instance(rng: np.random.Generator, family: FamilyInfo, spec: Spec, t
     return Instance(data, result)
 
 
+def _changes_without(family: FamilyInfo, spec: Spec, dropped: str, instance: Instance) -> bool:
+    kept = Spec(spec.objective, tuple(c for c in spec.constraints if c != dropped))
+    relaxed = solve_instance(family.name, instance.data, kept)
+    return relaxed.status != instance.result.status or not same_objective(relaxed.objective, instance.result.objective)
+
+
 def is_binding(family: FamilyInfo, spec: Spec, instances: tuple[Instance, ...]) -> bool:
     """Whether dropping any one active constraint changes the result of at least one instance."""
-    for dropped in spec.constraints:
-        kept = Spec(spec.objective, tuple(c for c in spec.constraints if c != dropped))
-        relaxed = [solve_instance(family.name, i.data, kept) for i in instances]
-        if all(
-            (r.status, r.objective) == (i.result.status, i.result.objective)
-            for r, i in zip(relaxed, instances, strict=True)
-        ):
-            return False
-    return True
+    return all(any(_changes_without(family, spec, d, i) for i in instances) for d in spec.constraints)
+
+
+def binding_rules(family: FamilyInfo, spec: Spec, instance: Instance) -> int:
+    """How many active constraints change this instance's result when dropped, so its optimum alone checks them."""
+    return sum(_changes_without(family, spec, d, instance) for d in spec.constraints)
 
 
 def generate_problem(rng: np.random.Generator, family: FamilyInfo, tiny: bool = False) -> Problem:
@@ -58,7 +61,7 @@ def generate_problem(rng: np.random.Generator, family: FamilyInfo, tiny: bool = 
         for _ in range(MAX_ATTEMPTS):
             instances: tuple[Instance, ...] = ()
             try:
-                instances = tuple(_sample_instance(rng, family, spec, tiny) for _ in range(INSTANCES_PER_PROBLEM))
+                instances = tuple(sample_instance(rng, family, spec, tiny) for _ in range(INSTANCES_PER_PROBLEM))
                 if any(i.result.status == OPTIMAL for i in instances) and is_binding(family, spec, instances):
                     return Problem(family.name, spec, instances)
             except TimeoutError as exc:

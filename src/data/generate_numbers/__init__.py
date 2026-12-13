@@ -1,15 +1,26 @@
 """Random instance data per problem family."""
 
 from src.data.generate_numbers import (
+    aircraft_landing,
     assignment,
     bin_packing,
+    blending,
+    bulk_shipping,
+    cutting_stock,
+    diet,
+    facility_dispersion,
     facility_location,
+    flow_shop,
     graph_coloring,
     job_shop,
     knapsack,
+    network_flow,
+    product_mix,
     production_planning,
     set_cover,
     transportation,
+    tsp,
+    unit_commitment,
 )
 
 NUMBER_MODULES = {
@@ -22,4 +33,15 @@ NUMBER_MODULES = {
     "graph_coloring": graph_coloring,
     "transportation": transportation,
     "facility_location": facility_location,
+    "product_mix": product_mix,
+    "blending": blending,
+    "bulk_shipping": bulk_shipping,
+    "tsp": tsp,
+    "network_flow": network_flow,
+    "diet": diet,
+    "aircraft_landing": aircraft_landing,
+    "facility_dispersion": facility_dispersion,
+    "flow_shop": flow_shop,
+    "unit_commitment": unit_commitment,
+    "cutting_stock": cutting_stock,
 }

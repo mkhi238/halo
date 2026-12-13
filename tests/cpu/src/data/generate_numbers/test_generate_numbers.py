@@ -9,7 +9,7 @@ from src.data.generate_numbers.generate_numbers import INSTANCES_PER_PROBLEM, ge
 from src.data.generate_problem_framework import generate_problem_framework
 from src.data.generate_problem_framework.family_catalog import FAMILIES
 from src.data.generate_problem_framework.generate_problem_framework import sample_family, sample_spec
-from src.data.generate_problem_framework.problem_types import Instance, Spec
+from src.data.generate_problem_framework.problem_types import Instance, Result, Spec
 from src.data.paradigms.ground_truth import ReferenceDisagreement, solve_instance
 from src.data.paradigms.solver_status import OPTIMAL
 
@@ -90,3 +90,16 @@ def test_sample_family_follows_the_weights_in_families_json(monkeypatch):
     monkeypatch.setattr(generate_problem_framework, "FAMILIES", weighted)
     rng = np.random.default_rng(0)
     assert {sample_family(rng).name for _ in range(50)} == {"knapsack"}
+
+
+def test_binding_rules_counts_the_rules_whose_drop_changes_this_instance(monkeypatch):
+    instance = Instance({}, Result(OPTIMAL, 10, None))
+    spec = Spec("min_cost", ("a", "b"))
+    optimum = {("b",): 12, ("a",): 10}
+    monkeypatch.setattr(
+        generate_numbers, "solve_instance", lambda name, data, kept: Result(OPTIMAL, optimum[kept.constraints], None)
+    )
+
+    assert generate_numbers.binding_rules(FAMILY, spec, instance) == 1
+    optimum[("a",)] = 11
+    assert generate_numbers.binding_rules(FAMILY, spec, instance) == 2

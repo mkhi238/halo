@@ -47,16 +47,22 @@ def test_optimind_csv_reads_bom_and_skips_blank_rows(tmp_path):
     assert rows[0]["problem_type"] == "['Knapsack']"
 
 
-def test_mamo_drops_excluded_ids_and_strips_answers(tmp_path):
-    records = [
-        {"id": i, "Question": f"q{i}", "Answer": " 3.5", "Category": "optimization", "Type": "complex_lp"}
-        for i in (1, 2, 3)
-    ]
-    rows = parse_benchmark(
-        "mamo_complexlp", _write_jsonl(tmp_path / "m.jsonl", records), {"rows": 2, "exclude_ids": [2]}
-    )
-    assert [r["problem_id"] for r in rows] == ["mamo_complexlp-001", "mamo_complexlp-003"]
-    assert rows[0]["answer"] == 3.5
+def test_optimind_answers_may_be_one_element_lists(tmp_path):
+    path = tmp_path / "m.csv"
+    path.write_text('problem_class,question,answer\nLP,q0,[18.0]\nLP,q1,7\nLP,q2,"[1.0, 2.0]"\n')
+    with pytest.raises(ValueError):
+        parse_benchmark("mamo_complex", path, {"rows": 3})
+    path.write_text("problem_class,question,answer\nLP,q0,[18.0]\nLP,q1,7\n")
+    assert [r["answer"] for r in parse_benchmark("mamo_complex", path, {"rows": 2})] == [18.0, 7.0]
+
+
+def test_optimind_no_solution_is_null_and_bad_answer_raises(tmp_path):
+    path = tmp_path / "o.csv"
+    path.write_text("problem_class,question,answer\nLP,q0, No Best Solution \nLP,q1,[4.5]\n")
+    assert [r["answer"] for r in parse_benchmark("optmath_bench", path, {"rows": 2})] == [None, 4.5]
+    path.write_text("problem_class,question,answer\nLP,q0,n/a\n")
+    with pytest.raises(ValueError):
+        parse_benchmark("optmath_bench", path, {"rows": 1})
 
 
 def test_sirl_no_solution_is_null_and_bad_answer_raises(tmp_path):

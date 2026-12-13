@@ -1,4 +1,4 @@
-"""Package an audited local export as a two-split dataset Halo can load."""
+"""Package an audited export_final output as a two-split dataset Halo can load."""
 
 import argparse
 import json
@@ -8,7 +8,11 @@ from pathlib import Path
 
 from datasets import DatasetDict, load_dataset, load_from_disk
 
-from src.data.problem_samples.sample_ids import sample_id
+
+def _saved_whole(path: Path, num_rows: dict[str, int]) -> bool:
+    """Whether the saved dataset reloads with every row; its files are closed on return, so the folder can move."""
+    saved = load_from_disk(str(path))
+    return isinstance(saved, DatasetDict) and saved.num_rows == num_rows
 
 
 def package_dataset(export_dir: Path, output_dir: Path) -> None:
@@ -23,23 +27,21 @@ def package_dataset(export_dir: Path, output_dir: Path) -> None:
     if not isinstance(dataset, DatasetDict):
         raise ValueError("Expected a DatasetDict with train and test splits")
     for split, audit_split in (("train", "train"), ("test", "val")):
-        actual = Counter(dataset[split]["paradigm"])
-        if not actual or actual != audit["rows_by_split_and_paradigm"][audit_split]:
+        rows = dataset[split]
+        actual = Counter(
+            f"{family} {paradigm}" for family, paradigm in zip(rows["family"], rows["paradigm"], strict=True)
+        )
+        if not actual or actual != audit[f"{audit_split}_rows_by_family_and_paradigm"]:
             raise ValueError(f"{split} counts differ from the audit: {dict(actual)}")
-        keys = set()
-        for row in dataset[split]:
-            key = sample_id(row["paradigm"], row["problem_id"], row["variant"])
-            if key != row["sample_id"] or key in keys:
-                raise ValueError(f"{split} has a mismatched or duplicate sample ID: {key}")
-            keys.add(key)
+        if len(set(rows["sample_id"])) != len(rows):
+            raise ValueError(f"{split} has duplicate sample IDs")
     if overlap := set(dataset["train"]["problem_id"]) & set(dataset["test"]["problem_id"]):
         raise ValueError(f"{len(overlap)} problem IDs overlap across Halo splits")
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output_dir.parent) as temp:
         staged = Path(temp) / "dataset"
         dataset.save_to_disk(str(staged))
-        saved = load_from_disk(str(staged))
-        if not isinstance(saved, DatasetDict) or saved.num_rows != dataset.num_rows:
+        if not _saved_whole(staged, dataset.num_rows):
             raise RuntimeError("Saved Halo dataset has incomplete splits")
         staged.rename(output_dir)
 

@@ -57,6 +57,8 @@
         "forbidden": "forbidden is a list of [agent, task] pairs."
       },
       "choice_text": "choice index i stands for giving task i % n_tasks to agent i // n_tasks",
+      "choice_phrase": "giving task {remainder} to agent {quotient}",
+      "choice_divisor": "n_tasks",
       "solution_text": "return the solution as {\"assign\": [the agent index given each task, for tasks 0 to n_tasks - 1]}",
       "takes_choice_constraints": true,
       "paradigms": [
@@ -99,10 +101,15 @@
         "a dairy making cheeses and yogurts over days",
         "an electronics line assembling board models over weeks"
       ],
+      "objective_field_text": {
+        "max_profit": {
+          "demand": "demand[p][t] is the most units of product p that can be sold in period t: any whole number of units from 0 to demand[p][t] may be sold, sell[p][t], and unsold demand is simply lost, never backlogged. produce[p][t], the units of product p made in period t, is a whole number. inventory[p][t], the stock of product p at the end of period t, is the stock at the end of period t - 1 (before period 0: initial_inventory[p], or 0 without it) plus produce[p][t] minus sell[p][t], and must never be negative."
+        }
+      },
       "field_text": {
         "n_products": "n_products is the number of products, indexed 0 to n_products - 1.",
         "n_periods": "n_periods is the number of periods, indexed 0 to n_periods - 1.",
-        "demand": "demand[p][t] is the number of units of product p demanded in period t; for every objective but max_profit it must be met in full from that period's production and stock, with no backlog. inventory[p][t], the stock of product p at the end of period t, is the stock at the end of period t - 1 (before period 0: initial_inventory[p], or 0 without it) plus produce[p][t] minus the units delivered in period t (demand[p][t], or sell[p][t] for max_profit), and must never be negative.",
+        "demand": "demand[p][t] is the number of units of product p demanded in period t; it must be met in full from that period's production and stock, with no backlog. produce[p][t], the units of product p made in period t, is a whole number. inventory[p][t], the stock of product p at the end of period t, is the stock at the end of period t - 1 (before period 0: initial_inventory[p], or 0 without it) plus produce[p][t] minus demand[p][t], and must never be negative.",
         "capacity": "capacity[t] is the most units of all products together that can be produced in period t.",
         "unit_cost": "unit_cost[p] is the cost of producing one unit of product p.",
         "setup_cost": "setup_cost[p] is paid in every period in which product p is produced.",
@@ -116,6 +123,8 @@
         "end_stock": "end_stock[p] is the least stock of product p left at the end of the last period."
       },
       "choice_text": "choice index i stands for producing product i // n_periods in period i % n_periods (a setup)",
+      "choice_phrase": "producing product {quotient} in period {remainder}",
+      "choice_divisor": "n_periods",
       "solution_text": "return the solution as {\"produce\": [[units of the product made in each period, for periods 0 to n_periods - 1], for products 0 to n_products - 1]}; for max_profit also include \"sell\" with the same shape, the units of each product sold in each period",
       "takes_choice_constraints": true,
       "paradigms": [
@@ -128,7 +137,7 @@
       "weight": 1,
       "objectives": {
         "max_value": "Maximize the total value: the sum of value[i] over the taken items i.",
-        "min_weight": "Minimize the sum of weight[0][i] over the taken items i, subject to the sum of value[i] over the taken items being at least target_value.",
+        "min_weight": "Minimize the total use of dimension 0 alone, the sum of weight[0][i] over the taken items i (every other dimension only counts against its capacity), subject to the sum of value[i] over the taken items being at least target_value.",
         "max_items": "Maximize the number of taken items.",
         "min_max_usage": "Minimize the largest dimension usage, where the usage of dimension d is the sum of weight[d][i] over the taken items i, subject to the sum of value[i] over the taken items being at least target_value."
       },
@@ -171,6 +180,8 @@
         "min_value": "min_value is the least total value the taken items must reach."
       },
       "choice_text": "choice index i stands for taking item i",
+      "choice_phrase": "taking item {index}",
+      "choice_divisor": "",
       "solution_text": "return the solution as {\"take\": [1 if the item is taken else 0, for items 0 to n_items - 1]}",
       "takes_choice_constraints": true,
       "paradigms": [
@@ -224,6 +235,8 @@
         "coverage_cap": "coverage_cap[e] is the most chosen sets that may contain element e."
       },
       "choice_text": "choice index i stands for choosing set i",
+      "choice_phrase": "choosing set {index}",
+      "choice_divisor": "",
       "solution_text": "return the solution as {\"chosen\": [1 if the set is chosen else 0, for sets 0 to n_sets - 1]}",
       "takes_choice_constraints": true,
       "paradigms": [
@@ -276,6 +289,8 @@
         "precedence": "precedence is a list of job pairs [a, b]."
       },
       "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
       "solution_text": "return the solution as {\"start\": [[the integer start time of each operation of the job, in the order of operations[j]], for jobs 0 to n_jobs - 1]}",
       "takes_choice_constraints": false,
       "paradigms": [
@@ -330,6 +345,8 @@
         "forbidden": "forbidden is a list of pairs [i, b] of an item index i and a bin index b."
       },
       "choice_text": "choice index i stands for bin i being used, meaning at least one item is placed in bin i",
+      "choice_phrase": "using bin {index} (placing at least one item in it)",
+      "choice_divisor": "",
       "solution_text": "return the solution as {\"bin\": [the bin index of the item, or -1 if the item is left unpacked, for items 0 to n_items - 1]}",
       "takes_choice_constraints": true,
       "paradigms": [
@@ -384,6 +401,8 @@
         "separation": "separation is a list of triples [u, v, g] of two vertices and a minimum color gap g."
       },
       "choice_text": "choice index i stands for giving vertex i % n_vertices color i // n_vertices",
+      "choice_phrase": "giving vertex {remainder} color {quotient}",
+      "choice_divisor": "n_vertices",
       "solution_text": "return the solution as {\"color\": [the color index given each vertex, or -1 if it stays uncolored, for vertices 0 to n_vertices - 1]}",
       "takes_choice_constraints": true,
       "paradigms": [
@@ -425,11 +444,16 @@
         "water reservoirs supplying town districts",
         "printing plants delivering newspapers to newsstands"
       ],
+      "objective_field_text": {
+        "max_profit": {
+          "demand": "demand[c] is the most units customer c will buy: customer c may receive anything from 0 to demand[c] units in total, and nothing obliges a delivery."
+        }
+      },
       "field_text": {
         "n_suppliers": "n_suppliers is the number of suppliers, indexed 0 to n_suppliers - 1.",
         "n_customers": "n_customers is the number of customers, indexed 0 to n_customers - 1; ship[s][c], the units shipped from supplier s to customer c, is a nonnegative integer.",
         "supply": "supply[s] is the most units supplier s can ship in total.",
-        "demand": "demand[c] is the number of units customer c needs; for every objective but max_profit customer c must receive exactly demand[c] units in total, and for max_profit at most demand[c].",
+        "demand": "demand[c] is the number of units customer c needs; customer c must receive exactly demand[c] units in total.",
         "cost": "cost[s][c] is the cost of shipping one unit from supplier s to customer c.",
         "fixed_cost": "fixed_cost[s][c] is paid once if the route from supplier s to customer c is used.",
         "price": "price[c] is the revenue for each unit delivered to customer c.",
@@ -440,6 +464,8 @@
         "min_usage": "min_usage[s] is the fewest units supplier s must ship in total."
       },
       "choice_text": "choice index i stands for using the route from supplier i // n_customers to customer i % n_customers (shipping a positive amount on it)",
+      "choice_phrase": "shipping on the route from supplier {quotient} to customer {remainder}",
+      "choice_divisor": "n_customers",
       "solution_text": "return the solution as {\"ship\": [[units shipped to each customer, for customers 0 to n_customers - 1], for suppliers 0 to n_suppliers - 1]}",
       "takes_choice_constraints": true,
       "paradigms": [
@@ -496,6 +522,8 @@
         "must_open": "must_open is a list of site indices."
       },
       "choice_text": "choice index i stands for opening site i",
+      "choice_phrase": "opening site {index}",
+      "choice_divisor": "",
       "solution_text": "return the solution as {\"open\": [1 if the site is open else 0, for sites 0 to n_sites - 1], \"assign\": [the open site serving each customer, for customers 0 to n_customers - 1]}",
       "takes_choice_constraints": true,
       "paradigms": [
@@ -503,6 +531,537 @@
         "cp",
         "maxsat"
       ]
+    },
+    "product_mix": {
+      "family_id": "pm",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp"
+      ],
+      "objectives": {
+        "max_profit": "Maximize the total profit: the sum of profit[p] * make[p] over all products p.",
+        "min_cost": "Minimize the total cost, the sum of cost[p] * make[p], while the total revenue, the sum of revenue[p] * make[p], is at least target_revenue.",
+        "max_output": "Maximize the total quantity produced: the sum of make[p] over all products p."
+      },
+      "maximized": [
+        "max_profit",
+        "max_output"
+      ],
+      "constraints": {
+        "demand_cap": "make[p] must not exceed max_demand[p].",
+        "min_production": "make[p] must be at least min_make[p].",
+        "share_limit": "make[p] may be at most the fraction max_share[p] of the total quantity produced over all products.",
+        "ratio": "For every triple [p, q, r] in ratios, make[p] must be at least r times make[q].",
+        "min_total": "The total quantity produced over all products must be at least min_total."
+      },
+      "settings": [
+        "a dairy making cheeses and yogurts",
+        "a chemical plant making solvents",
+        "a coffee roaster making blends by the kilogram",
+        "a paint factory making coatings by the litre",
+        "a bakery supplier making doughs by the kilogram",
+        "a refinery making fuel products",
+        "a textile mill weaving fabrics by the metre",
+        "a brewery producing beers by the hectolitre",
+        "a fertilizer maker producing granules by the tonne",
+        "a juice company bottling concentrates by the litre"
+      ],
+      "field_text": {
+        "n_products": "n_products is the number of products, indexed 0 to n_products - 1; make[p], the quantity of product p, is a nonnegative number that may be fractional.",
+        "n_resources": "n_resources is the number of resources, indexed 0 to n_resources - 1.",
+        "usage": "usage[r][p] is the amount of resource r used by each unit of product p.",
+        "capacity": "capacity[r] is the most of resource r that can be used in total, over all products.",
+        "profit": "profit[p] is the profit for each unit of product p.",
+        "cost": "cost[p] is the cost of each unit of product p.",
+        "revenue": "revenue[p] is the revenue from each unit of product p.",
+        "target_revenue": "target_revenue is the smallest total revenue allowed.",
+        "max_demand": "max_demand[p] is the most units of product p that can be sold.",
+        "min_make": "min_make[p] is the fewest units of product p that must be made.",
+        "max_share": "max_share[p] is a fraction between 0 and 1.",
+        "ratios": "ratios is a list of [p, q, r] triples of two products and a number.",
+        "min_total": "min_total is the smallest total quantity allowed."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"make\": [quantity of each product, for products 0 to n_products - 1]}; quantities may be fractional, do not round them"
+    },
+    "blending": {
+      "family_id": "bl",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp"
+      ],
+      "objectives": {
+        "min_cost": "Minimize the total cost: the sum of cost[i] * amount[i] over all ingredients i.",
+        "max_quality": "Maximize the total content of quality 0 in the blend, the sum of content[i][0] * amount[i], while the total cost, the sum of cost[i] * amount[i], is at most budget."
+      },
+      "maximized": [
+        "max_quality"
+      ],
+      "constraints": {
+        "max_content": "For every quality q, the blend's average content of q, the sum of content[i][q] * amount[i] divided by batch, must be at most max_content[q].",
+        "availability": "amount[i] must not exceed stock[i].",
+        "max_share": "amount[i] may be at most the fraction max_share[i] of batch.",
+        "min_use": "amount[i] must be at least min_use[i].",
+        "ratio": "For every triple [i, j, r] in ratios, amount[i] must be at least r times amount[j]."
+      },
+      "settings": [
+        "blending crude oils into gasoline",
+        "mixing metal scraps into an alloy",
+        "blending teas into a house mix",
+        "combining fruit juices into a drink",
+        "mixing soils for a nursery",
+        "blending coals for a power station",
+        "compounding oils for a lubricant",
+        "mixing grains for a brewery mash",
+        "blending wines for a bottling run",
+        "mixing aggregates for concrete"
+      ],
+      "field_text": {
+        "n_ingredients": "n_ingredients is the number of ingredients, indexed 0 to n_ingredients - 1; amount[i], the quantity of ingredient i used, is a nonnegative number that may be fractional.",
+        "n_qualities": "n_qualities is the number of quality measures, indexed 0 to n_qualities - 1.",
+        "batch": "batch is the exact total quantity to blend: the amounts of all ingredients must add up to batch.",
+        "cost": "cost[i] is the cost of each unit of ingredient i.",
+        "content": "content[i][q] is how much of quality q each unit of ingredient i carries.",
+        "min_content": "min_content[q] is the smallest average content of quality q the blend may have: the sum of content[i][q] * amount[i] must be at least min_content[q] * batch for every q.",
+        "budget": "budget is the most that may be spent in total.",
+        "max_content": "max_content[q] is the largest average content of quality q allowed.",
+        "stock": "stock[i] is the quantity of ingredient i available.",
+        "max_share": "max_share[i] is a fraction between 0 and 1.",
+        "min_use": "min_use[i] is the least quantity of ingredient i that must be used.",
+        "ratios": "ratios is a list of [i, j, r] triples of two ingredients and a number."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"amount\": [quantity of each ingredient, for ingredients 0 to n_ingredients - 1]}; quantities may be fractional, do not round them"
+    },
+    "bulk_shipping": {
+      "family_id": "bs",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp"
+      ],
+      "objectives": {
+        "min_cost": "Minimize the total shipping cost, the sum of cost[s][d] * flow[s][d], with every destination d receiving exactly demand[d] in total.",
+        "max_profit": "Maximize the profit, the sum of (price[d] - cost[s][d]) * flow[s][d]; destination d may receive anything from 0 to demand[d] in total.",
+        "min_max_source_load": "Minimize the largest total quantity shipped by any single source, with every destination d receiving exactly demand[d] in total."
+      },
+      "maximized": [
+        "max_profit"
+      ],
+      "constraints": {
+        "route_capacity": "flow[s][d] must not exceed route_capacity[s][d].",
+        "min_usage": "Source s must ship at least min_usage[s] in total.",
+        "source_share": "For every source s and destination d, flow[s][d] may be at most the fraction max_source_share of demand[d].",
+        "sink_ratio": "For every quadruple [s, a, b, r] in ratios, flow[s][a] must be at least r times flow[s][b]."
+      },
+      "settings": [
+        "reservoirs piping water to districts",
+        "depots delivering fuel to airfields",
+        "silos sending grain to ports",
+        "plants supplying cement to building sites",
+        "dairies delivering milk to processors",
+        "terminals shipping liquid gas to utilities",
+        "mines railing ore to smelters",
+        "warehouses sending bulk salt to road authorities"
+      ],
+      "field_text": {
+        "n_sources": "n_sources is the number of sources, indexed 0 to n_sources - 1.",
+        "n_sinks": "n_sinks is the number of destinations, indexed 0 to n_sinks - 1; flow[s][d], the quantity shipped from source s to destination d, is a nonnegative number that may be fractional.",
+        "supply": "supply[s] is the most source s can ship in total.",
+        "demand": "demand[d] is the quantity destination d needs.",
+        "cost": "cost[s][d] is the cost of shipping one unit from source s to destination d.",
+        "price": "price[d] is the revenue for each unit delivered to destination d.",
+        "route_capacity": "route_capacity[s][d] is the most the route from source s to destination d can carry.",
+        "min_usage": "min_usage[s] is the least source s must ship in total.",
+        "max_source_share": "max_source_share is a fraction between 0 and 1.",
+        "ratios": "ratios is a list of [s, a, b, r] entries: a source, two destinations and a number."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"flow\": [[quantity to each destination, for destinations 0 to n_sinks - 1], for sources 0 to n_sources - 1]}; quantities may be fractional, do not round them"
+    },
+    "tsp": {
+      "family_id": "tsp",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp",
+        "cp"
+      ],
+      "objectives": {
+        "min_cost": "Minimize the total cost of the tour: the sum of cost[i][j] over every leg from city i to city j that the tour travels, including the leg back to city 0.",
+        "min_max_leg": "Minimize the largest cost[i][j] among the legs the tour travels, including the leg back to city 0."
+      },
+      "maximized": [],
+      "constraints": {
+        "forbidden": "The tour may not travel directly from city i to city j for any pair [i, j] in forbidden.",
+        "precedence": "For every pair [a, b] in precedence, the tour, which starts at city 0, must visit city a before city b.",
+        "must_follow": "For every pair [i, j] in must_follow, the tour must go directly from city i to city j."
+      },
+      "settings": [
+        "a sales representative visiting client offices",
+        "a delivery van serving shops on one round trip",
+        "a drilling machine moving between holes on a circuit board",
+        "a technician servicing wind turbines",
+        "a tour bus visiting landmarks",
+        "a school bus collecting children from stops",
+        "an inspector auditing factories",
+        "a robot arm picking parts from storage bins"
+      ],
+      "field_text": {
+        "n_cities": "n_cities is the number of cities, indexed 0 to n_cities - 1; the tour starts at city 0, visits every other city exactly once and returns to city 0.",
+        "cost": "cost[i][j] is the cost of travelling directly from city i to city j; it need not equal cost[j][i].",
+        "forbidden": "forbidden is a list of [i, j] pairs of cities.",
+        "precedence": "precedence is a list of [a, b] pairs of cities.",
+        "must_follow": "must_follow is a list of [i, j] pairs of cities."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"tour\": [the cities in visiting order, starting with city 0, each city exactly once]}"
+    },
+    "network_flow": {
+      "family_id": "nf",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp",
+        "cp"
+      ],
+      "objectives": {
+        "max_flow": "Maximize the flow delivered from source to sink: the total flow on arcs out of source minus the total flow on arcs into source. Every node other than source and sink sends out exactly as much as it receives.",
+        "min_cost_flow": "Minimize the total cost: the sum of cost[i][j] * flow[i][j] over all arcs. Every node i sends out exactly supply[i] more than it receives (a negative supply[i] means node i must receive that much more than it sends)."
+      },
+      "maximized": [
+        "max_flow"
+      ],
+      "constraints": {
+        "node_capacity": "The total flow arriving at node i, the sum of flow[j][i] over all nodes j, must be at most node_capacity[i].",
+        "min_shipment": "Every arc that carries flow must carry at least min_shipment units: flow[i][j] is either 0 or at least min_shipment.",
+        "max_arcs": "At most max_arcs arcs may carry flow."
+      },
+      "settings": [
+        "water pipelines between reservoirs",
+        "data links between relay stations",
+        "roads moving relief supplies between towns",
+        "gas pipelines between compressor stations",
+        "freight rail links between depots",
+        "conveyor lines between warehouse zones",
+        "power lines between substations",
+        "shipping lanes between ports"
+      ],
+      "field_text": {
+        "n_nodes": "n_nodes is the number of nodes, indexed 0 to n_nodes - 1; flow[i][j], the whole number of units sent directly from node i to node j, is at least 0.",
+        "capacity": "capacity[i][j] is the most flow the arc from node i to node j can carry; 0 means there is no arc from i to j.",
+        "source": "source is the node the flow starts from.",
+        "sink": "sink is the node the flow must reach.",
+        "cost": "cost[i][j] is the cost per unit sent on the arc from node i to node j.",
+        "supply": "supply[i] is the net amount node i must send out: positive for a node with surplus, negative for a node that needs flow, 0 for a node that only passes flow on.",
+        "node_capacity": "node_capacity[i] is the most total flow node i may receive.",
+        "min_shipment": "min_shipment is the smallest positive amount an arc may carry.",
+        "max_arcs": "max_arcs is the most arcs that may carry flow."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"flow\": [[units sent from node i to each node j, for j from 0 to n_nodes - 1], for i from 0 to n_nodes - 1]}"
+    },
+    "diet": {
+      "family_id": "diet",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp",
+        "cp"
+      ],
+      "objectives": {
+        "min_cost": "Minimize the total cost: the sum of cost[f] * servings[f] over all foods f.",
+        "max_nutrient": "Maximize the total amount of nutrient 0, the sum of content[f][0] * servings[f] over all foods f, subject to the total cost, the sum of cost[f] * servings[f], being at most budget.",
+        "min_servings": "Minimize the total number of servings, the sum of servings[f] over all foods f."
+      },
+      "maximized": [
+        "max_nutrient"
+      ],
+      "constraints": {
+        "max_servings": "Each food f may be served at most max_servings[f] times.",
+        "nutrient_cap": "The total amount of each nutrient k, the sum of content[f][k] * servings[f] over all foods f, must be at most nutrient_cap[k].",
+        "min_variety": "At least min_variety different foods must be served at least once.",
+        "exclusive": "For each pair [a, b] in exclusive, foods a and b may not both be served: at least one of them gets 0 servings.",
+        "total_servings": "The total number of servings over all foods must be at most serving_limit."
+      },
+      "settings": [
+        "an athlete's daily meal plan",
+        "feed rations for a dairy herd",
+        "a hospital patient's menu",
+        "school lunch planning",
+        "a hiker's trail food pack",
+        "a zoo animal's daily feed",
+        "a military field ration",
+        "a budget student's weekly groceries"
+      ],
+      "field_text": {
+        "n_foods": "n_foods is the number of foods, indexed 0 to n_foods - 1; servings[f], the whole number of servings of food f chosen, is at least 0.",
+        "n_nutrients": "n_nutrients is the number of nutrients, indexed 0 to n_nutrients - 1.",
+        "content": "content[f][k] is the amount of nutrient k in one serving of food f.",
+        "cost": "cost[f] is the cost of one serving of food f.",
+        "requirement": "requirement[k] is the least total amount of nutrient k the plan must provide: the sum of content[f][k] * servings[f] over all foods f is at least requirement[k].",
+        "budget": "budget is the most the plan may cost in total.",
+        "max_servings": "max_servings[f] is the most servings of food f allowed.",
+        "nutrient_cap": "nutrient_cap[k] is the most total amount of nutrient k allowed.",
+        "min_variety": "min_variety is the least number of different foods that must be served.",
+        "exclusive": "exclusive lists pairs [a, b] of foods that may not both be served.",
+        "serving_limit": "serving_limit is the most total servings allowed."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"servings\": [servings of food f, for f from 0 to n_foods - 1]}"
+    },
+    "aircraft_landing": {
+      "family_id": "al",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp",
+        "cp"
+      ],
+      "objectives": {
+        "min_penalty": "Minimize the total deviation penalty: for each plane p, early_penalty[p] times the minutes it lands before target[p] plus late_penalty[p] times the minutes it lands after target[p].",
+        "max_min_gap": "Maximize the smallest gap, in minutes, between the landing times of any two planes.",
+        "min_makespan": "Minimize the time the last plane lands."
+      },
+      "maximized": [
+        "max_min_gap"
+      ],
+      "constraints": {
+        "separation": "For every pair of planes a and b, not only planes landing one after the other: if a lands before b, b lands at least separation[a][b] minutes after a. Two planes never land at the same minute.",
+        "fixed_order": "The planes land in index order: plane p + 1 lands strictly later than plane p.",
+        "precedence": "For each pair [a, b] in precedence, plane a lands strictly before plane b.",
+        "max_late": "At most max_late planes may land after their target time.",
+        "max_delay": "No plane may land more than max_delay minutes after its target time."
+      },
+      "settings": [
+        "a single-runway regional airport",
+        "a busy hub during an evening arrival bank",
+        "a military airfield recovering a patrol",
+        "an island airport with one runway",
+        "a drone delivery landing pad",
+        "a helicopter pad at an offshore platform",
+        "a seaplane base on a lake",
+        "a space station docking port receiving cargo craft"
+      ],
+      "field_text": {
+        "n_planes": "n_planes is the number of planes, indexed 0 to n_planes - 1; landing[p], the whole minute at which plane p lands, is a decision.",
+        "earliest": "earliest[p] is the earliest minute plane p may land.",
+        "target": "target[p] is the minute plane p is scheduled to land.",
+        "latest": "latest[p] is the latest minute plane p may land.",
+        "early_penalty": "early_penalty[p] is the penalty per minute plane p lands before its target.",
+        "late_penalty": "late_penalty[p] is the penalty per minute plane p lands after its target.",
+        "separation": "separation[a][b] is the least number of minutes plane b must land after plane a whenever a lands before b, for every pair of planes, whether or not other planes land between them.",
+        "precedence": "precedence lists pairs [a, b] where plane a must land before plane b.",
+        "max_late": "max_late is the most planes that may land after their target time.",
+        "max_delay": "max_delay is the most minutes any plane may land after its target time."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"landing\": [landing minute of plane p, for p from 0 to n_planes - 1]}"
+    },
+    "facility_dispersion": {
+      "family_id": "fd",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp",
+        "cp"
+      ],
+      "objectives": {
+        "max_sum": "Maximize the total dispersion: the sum of distance[a][b] over every pair of selected sites a < b.",
+        "max_min": "Maximize the smallest distance between any two selected sites."
+      },
+      "maximized": [
+        "max_sum",
+        "max_min"
+      ],
+      "constraints": {
+        "forbidden_pairs": "For each pair [a, b] in forbidden_pairs, sites a and b may not both be selected.",
+        "must_open": "Every site listed in must_open must be selected.",
+        "site_budget": "The total cost of the selected sites, the sum of cost[s], must be at most budget.",
+        "min_distance": "Every two selected sites must be at least min_distance apart.",
+        "region_cap": "At most region_cap selected sites may share the same region."
+      },
+      "settings": [
+        "competing franchise outlets in a city",
+        "hazardous material depots",
+        "cell towers that interfere when close",
+        "emergency shelters spread over a county",
+        "wind turbines on a ridge",
+        "rival retail kiosks in a mall",
+        "seed bank storage vaults",
+        "sensors spread over a forest"
+      ],
+      "field_text": {
+        "n_sites": "n_sites is the number of candidate sites, indexed 0 to n_sites - 1; each site is either selected or not.",
+        "distance": "distance[a][b] is the distance between sites a and b; it is symmetric and distance[s][s] is 0.",
+        "p": "p is the exact number of sites to select.",
+        "forbidden_pairs": "forbidden_pairs lists pairs [a, b] of sites that may not both be selected.",
+        "must_open": "must_open lists sites that must be selected.",
+        "cost": "cost[s] is the cost of selecting site s.",
+        "budget": "budget is the most the selected sites may cost in total.",
+        "min_distance": "min_distance is the least distance allowed between two selected sites.",
+        "region": "region[s] is the region site s lies in.",
+        "region_cap": "region_cap is the most selected sites allowed in one region."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"selected\": [indices of the selected sites, in increasing order]}"
+    },
+    "flow_shop": {
+      "family_id": "fs",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp",
+        "cp"
+      ],
+      "objectives": {
+        "min_makespan": "Minimize the makespan: the time the last job finishes on the last machine.",
+        "min_total_completion": "Minimize the sum over all jobs of the time each job finishes on the last machine.",
+        "min_total_tardiness": "Minimize the total tardiness: the sum over jobs j of how far job j finishes on the last machine after due[j], counting 0 for a job that finishes by its due time."
+      },
+      "maximized": [],
+      "constraints": {
+        "permutation": "Every machine processes the jobs in the same order.",
+        "release": "Job j may not start on machine 0 before release[j].",
+        "deadline": "Job j must finish on the last machine by deadline[j].",
+        "no_wait": "Once a job starts, it moves to each next machine the moment it finishes on the previous one, with no waiting between machines.",
+        "precedence": "For each pair [a, b] in precedence, job a is processed before job b on every machine."
+      },
+      "settings": [
+        "a fabric dyeing plant with a line of vats",
+        "a print shop with printing, cutting and binding stations",
+        "a bakery line of mixing, proofing and baking",
+        "a car wash with soaping, rinsing and drying bays",
+        "a circuit board line of placement, soldering and testing",
+        "a laundry with washing, drying and pressing",
+        "a furniture shop with cutting, sanding and painting",
+        "a pharmacy compounding line"
+      ],
+      "field_text": {
+        "n_jobs": "n_jobs is the number of jobs, indexed 0 to n_jobs - 1; every job visits machines 0, 1, ..., n_machines - 1 in that order.",
+        "n_machines": "n_machines is the number of machines, indexed 0 to n_machines - 1; a machine handles one job at a time.",
+        "processing": "processing[j][k] is the whole number of time units job j spends on machine k, without interruption; each job starts on each machine at a whole-number time of at least 0.",
+        "due": "due[j] is the time job j is due to finish on the last machine.",
+        "release": "release[j] is the earliest time job j may start on machine 0.",
+        "deadline": "deadline[j] is the latest time job j may finish on the last machine.",
+        "precedence": "precedence lists pairs [a, b] where job a goes before job b on every machine."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"start\": [[start time of job j on machine k, for k from 0 to n_machines - 1], for j from 0 to n_jobs - 1]}"
+    },
+    "unit_commitment": {
+      "family_id": "uc",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp",
+        "cp"
+      ],
+      "objectives": {
+        "min_cost": "Minimize the total cost: for every unit u and period t, fixed_cost[u] if the unit is on, plus unit_cost[u] times its output, plus startup_cost[u] if it starts up in that period.",
+        "min_startups": "Minimize the total number of startups over all units and periods.",
+        "min_units_on": "Minimize the total number of unit-periods in which a unit is on."
+      },
+      "maximized": [],
+      "constraints": {
+        "reserve": "In every period t, the combined max_output of the units that are on must be at least demand[t] + reserve[t].",
+        "ramp": "A unit's output may change by at most ramp[u] between consecutive periods, counting its output before period 0 as 0.",
+        "must_run": "Every unit listed in must_run must be on in every period."
+      },
+      "settings": [
+        "a regional power grid's daily dispatch",
+        "a microgrid on an island",
+        "a hospital campus's backup generators",
+        "a factory's on-site power plant",
+        "a mining camp's diesel generators",
+        "a data center's gas turbines",
+        "a ski resort's power station",
+        "a cruise ship's engine room"
+      ],
+      "field_text": {
+        "n_units": "n_units is the number of generating units, indexed 0 to n_units - 1.",
+        "n_periods": "n_periods is the number of periods, indexed 0 to n_periods - 1; every unit is off before period 0.",
+        "min_output": "min_output[u] is the least whole-number output unit u produces in a period when it is on; output[u][t] is 0 when the unit is off.",
+        "max_output": "max_output[u] is the most unit u can produce in a period.",
+        "demand": "demand[t] is the least total output needed in period t.",
+        "fixed_cost": "fixed_cost[u] is the cost of keeping unit u on for one period.",
+        "unit_cost": "unit_cost[u] is the cost per unit of output from unit u.",
+        "startup_cost": "startup_cost[u] is the cost each time unit u starts up: it is on in a period after being off in the previous one (or in period 0).",
+        "reserve": "reserve[t] is the spare capacity required in period t above demand[t].",
+        "ramp": "ramp[u] is the most unit u's output may change between consecutive periods.",
+        "must_run": "must_run lists units that must be on in every period."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"output\": [[output of unit u in period t, for t from 0 to n_periods - 1], for u from 0 to n_units - 1]}"
+    },
+    "cutting_stock": {
+      "family_id": "cs",
+      "weight": 1,
+      "takes_choice_constraints": false,
+      "paradigms": [
+        "milp",
+        "cp"
+      ],
+      "objectives": {
+        "min_rolls": "Minimize the number of stock rolls cut.",
+        "min_cost": "Minimize the total cost of the stock rolls cut: stock_cost[s] for each roll of stock type s.",
+        "min_waste": "Minimize the total trim waste: the combined length of all rolls cut minus the combined length of all demanded pieces."
+      },
+      "maximized": [],
+      "constraints": {
+        "piece_limit": "No roll may be cut into more than piece_limit pieces.",
+        "stock_limit": "At most stock_limit[s] rolls of stock type s may be cut.",
+        "incompatible": "For each pair [a, b] in incompatible, pieces of item a and item b may not be cut from the same roll.",
+        "max_types": "No roll may hold pieces of more than max_types different items."
+      },
+      "settings": [
+        "a paper mill cutting jumbo reels",
+        "a steel service center cutting bar stock",
+        "a lumber yard cutting boards",
+        "a textile mill cutting fabric bolts",
+        "a pipe fitter cutting standard pipe lengths",
+        "a cable supplier cutting drums of wire",
+        "a glass shop cutting strips from sheets",
+        "a carpet warehouse cutting rolls to order"
+      ],
+      "field_text": {
+        "n_items": "n_items is the number of item types, indexed 0 to n_items - 1.",
+        "n_stocks": "n_stocks is the number of stock roll types, indexed 0 to n_stocks - 1; any number of rolls of each type may be cut unless a rule says otherwise.",
+        "stock_length": "stock_length[s] is the length of one roll of stock type s; the pieces cut from a roll may total at most that length, and the rest is waste.",
+        "length": "length[i] is the length of one piece of item i.",
+        "demand": "demand[i] is the exact whole number of pieces of item i to cut, no more and no fewer.",
+        "stock_cost": "stock_cost[s] is the cost of one roll of stock type s.",
+        "piece_limit": "piece_limit is the most pieces one roll may be cut into.",
+        "stock_limit": "stock_limit[s] is the most rolls of stock type s available.",
+        "incompatible": "incompatible lists pairs [a, b] of items that may not share a roll.",
+        "max_types": "max_types is the most different items one roll may hold."
+      },
+      "choice_text": "this family has no choice indices",
+      "choice_phrase": "",
+      "choice_divisor": "",
+      "solution_text": "return the solution as {\"rolls\": [{\"stock\": stock type of the roll, \"cuts\": [pieces of item i cut from it, for i from 0 to n_items - 1]}, one entry per roll cut]}"
     }
   }
 }

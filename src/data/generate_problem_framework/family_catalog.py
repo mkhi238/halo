@@ -19,12 +19,19 @@ class FamilyInfo:
     constraint_text: dict[str, str]
     settings: tuple[str, ...]
     field_text: dict[str, str]
+    objective_field_text: dict[str, dict[str, str]]
     choice_text: str
+    choice_phrase: str
+    choice_divisor: str
     solution_text: str
 
     @property
     def objectives(self) -> tuple[str, ...]:
         return tuple(self.objective_text)
+
+    def field_meaning(self, objective: str, key: str) -> str:
+        """What a data field means under this objective: its objective-specific text, else its general one."""
+        return self.objective_field_text.get(objective, {}).get(key, self.field_text[key])
 
     @property
     def constraints(self) -> tuple[str, ...]:
@@ -46,7 +53,10 @@ def load_catalog(path: Path = CATALOG_FILE) -> tuple[dict[str, FamilyInfo], dict
             constraint_text=entry["constraints"],
             settings=tuple(entry["settings"]),
             field_text=entry["field_text"],
+            objective_field_text=entry.get("objective_field_text", {}),
             choice_text=entry["choice_text"],
+            choice_phrase=entry["choice_phrase"],
+            choice_divisor=entry["choice_divisor"],
             solution_text=entry["solution_text"],
         )
         for name, entry in raw["families"].items()

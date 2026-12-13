@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from src.data.formulate.response_format import INLINE_NUMBERS_TEXT, LIBRARY_RULES, SYSTEM_PROMPT, extract_code
-from src.data.formulate.score_candidate import FAILED, PASSED, UNVERIFIED, WHOLE_RUN_TIMEOUT, run_candidate
+from src.data.formulate.response_format import SYSTEM_PROMPT, extract_code, numbers_in_text_request
+from src.data.formulate.score_candidate import FAILED, PASSED, REJECTED, UNVERIFIED, WHOLE_RUN_TIMEOUT, run_candidate
 
 if TYPE_CHECKING:
     import duckdb
@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 EVAL_SCHEMA = "eval"
 RELATIVE_TOLERANCE = 1e-4
+GRADE_WORKERS = 4
 
 
 def export_eval(con: duckdb.DuckDBPyConnection, out_path: Path) -> int:
@@ -66,11 +67,9 @@ def score_answer(text: str, description: str, answer: float) -> tuple[str, str |
         return FAILED, "answer not in the required MILP format", None
     run = run_candidate(code, [{"question": description}])
     if run.error is not None:
-        return (
-            (UNVERIFIED, run.error[:1500], code)
-            if run.error == WHOLE_RUN_TIMEOUT
-            else (FAILED, run.error[:1500], code)
-        )
+        # The code filter is hygiene, not a semantic check, so a rejected answer is unproven rather than wrong.
+        unproven = run.error == WHOLE_RUN_TIMEOUT or run.error.startswith(REJECTED)
+        return UNVERIFIED if unproven else FAILED, run.error[:1500], code
     if len(run.results) != 1:
         return FAILED, f"expected 1 result, got {len(run.results)}", code
     result = run.results[0]
@@ -101,7 +100,18 @@ def load_problems(data_path: Path, limit: int | None) -> list[dict]:
     return rows[:limit]
 
 
-def run_eval(data_path: Path, answers_path: Path, out_path: Path, limit: int | None) -> dict[str, dict[str, int]]:
+def _grade(problem: dict, text: str | None) -> tuple[str, str | None]:
+    if problem["answer"] is None:
+        return UNVERIFIED, "no stored answer"
+    if text is None:
+        return UNVERIFIED, "no answer"
+    outcome, reason, _ = score_answer(text, problem["description"], float(problem["answer"]))
+    return outcome, reason
+
+
+def run_eval(
+    data_path: Path, answers_path: Path, out_path: Path, limit: int | None, workers: int = GRADE_WORKERS
+) -> dict[str, dict[str, int]]:
     """Score every answered problem; write per-problem verdicts and return per-source outcome counts."""
     if len({path.resolve() for path in (data_path, answers_path, out_path)}) != 3:
         raise ValueError("Data, answer, and result files must use distinct paths")
@@ -111,15 +121,9 @@ def run_eval(data_path: Path, answers_path: Path, out_path: Path, limit: int | N
     if len(answers) != len(answer_rows):
         raise ValueError("Answer file contains duplicate problem IDs")
     summary: dict[str, dict[str, int]] = {}
-    with out_path.open("w", encoding="utf-8") as handle:
-        for problem in problems:
-            text = answers.get(problem["problem_id"])
-            if problem["answer"] is None:
-                outcome, reason, _ = UNVERIFIED, "no stored answer", None
-            elif text is None:
-                outcome, reason, _ = UNVERIFIED, "no answer", None
-            else:
-                outcome, reason, _ = score_answer(text, problem["description"], float(problem["answer"]))
+    with out_path.open("w", encoding="utf-8") as handle, ThreadPoolExecutor(workers) as pool:
+        verdicts = pool.map(lambda problem: _grade(problem, answers.get(problem["problem_id"])), problems)
+        for problem, (outcome, reason) in zip(problems, verdicts, strict=True):
             handle.write(json.dumps({**problem, "outcome": outcome, "reason": reason}) + "\n")
             counts = summary.setdefault(problem["source"], {})
             counts[outcome] = counts.get(outcome, 0) + 1
@@ -129,10 +133,7 @@ def run_eval(data_path: Path, answers_path: Path, out_path: Path, limit: int | N
 
 def request_answer(client: httpx.Client, model: str, seed: int, max_tokens: int, problem: dict) -> dict:
     """Request one deterministic MILP completion without sending benchmark answer fields."""
-    task = (
-        f"{problem['description']}\n\nRequested paradigm: MILP. {LIBRARY_RULES['milp']}\n"
-        f"{INLINE_NUMBERS_TEXT}. Return the solution as None."
-    )
+    task = numbers_in_text_request("milp", problem["description"])
     response = client.post(
         "chat/completions",
         json={
@@ -178,6 +179,7 @@ def main() -> None:
     run.add_argument("--answers", required=True, type=Path)
     run.add_argument("--out", required=True, type=Path, help="results.jsonl path")
     run.add_argument("--limit", type=int)
+    run.add_argument("--workers", type=int, default=GRADE_WORKERS, help="answers graded at once")
     model = sub.add_parser("model", help="generate and score using a running OpenAI-compatible server")
     model.add_argument("--model", required=True)
     model.add_argument("--endpoint", default="http://127.0.0.1:8000/v1/")
@@ -199,7 +201,9 @@ def main() -> None:
         logger.info("exported %d eval problems to %s", count, args.out)
     else:
         summary = (
-            run_model(args) if args.command == "model" else run_eval(args.data, args.answers, args.out, args.limit)
+            run_model(args)
+            if args.command == "model"
+            else run_eval(args.data, args.answers, args.out, args.limit, args.workers)
         )
         total: dict[str, int] = {}
         for counts in summary.values():

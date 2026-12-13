@@ -203,9 +203,12 @@ def test_concurrent_calls_never_pass_stop():
 
 def test_configured_providers_load():
     providers = load_providers()
-    assert set(providers) == {"mistral", "nebius"}
+    assert {name: (p.stop_usd, p.cap_usd) for name, p in providers.items()} == {
+        "mistral": (80, 100),
+        "nebius": (114, 115),
+        "openrouter": (42, 44),
+    }
     for provider in providers.values():
-        assert (provider.stop_usd, provider.cap_usd) == (80, 100)
         assert provider.base_url.startswith("https://") and not provider.base_url.endswith("/")
         assert all(m.input_usd_per_1m > 0 and m.output_usd_per_1m > 0 for m in provider.models.values())
 

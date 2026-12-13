@@ -19,10 +19,20 @@ from src.data.paradigms.checker import (
     check_production_planning,
     check_set_cover,
     check_transportation,
+    check_tsp,
 )
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
 
 ASSIGNMENT_BRUTE_FORCE_LIMIT = 5000
+PRODUCTION_PLANNING_BRUTE_FORCE_LIMIT = 10000
+KNAPSACK_BRUTE_FORCE_LIMIT = 4096
+SET_COVER_BRUTE_FORCE_LIMIT = 4096
+JOB_SHOP_BRUTE_FORCE_LIMIT = 1000
+BIN_PACKING_BRUTE_FORCE_LIMIT = 4096
+GRAPH_COLORING_BRUTE_FORCE_LIMIT = 5000
+TRANSPORTATION_BRUTE_FORCE_LIMIT = 10000
+FACILITY_LOCATION_BRUTE_FORCE_LIMIT = 5000
+TSP_BRUTE_FORCE_LIMIT = 5040
 
 
 def can_solve_assignment(data: dict) -> bool:
@@ -38,9 +48,6 @@ def solve_assignment(data: dict, spec: Spec) -> Result:
     if best is None:
         return Result(INFEASIBLE, None, None)
     return Result(OPTIMAL, best[0], {"assign": best[1]})
-
-
-PRODUCTION_PLANNING_BRUTE_FORCE_LIMIT = 10000
 
 
 def _production_planning_earliest_sales(data: dict, spec: Spec, produce: list[list[int]]) -> list[list[int]]:
@@ -85,9 +92,6 @@ def solve_production_planning(data: dict, spec: Spec) -> Result:
     return Result(OPTIMAL, best[0], best[1])
 
 
-KNAPSACK_BRUTE_FORCE_LIMIT = 4096
-
-
 def can_solve_knapsack(data: dict) -> bool:
     return 2 ** data["n_items"] <= KNAPSACK_BRUTE_FORCE_LIMIT
 
@@ -103,9 +107,6 @@ def solve_knapsack(data: dict, spec: Spec) -> Result:
     return Result(OPTIMAL, best[0], {"take": best[1]})
 
 
-SET_COVER_BRUTE_FORCE_LIMIT = 4096
-
-
 def can_solve_set_cover(data: dict) -> bool:
     return 2 ** data["n_sets"] <= SET_COVER_BRUTE_FORCE_LIMIT
 
@@ -119,9 +120,6 @@ def solve_set_cover(data: dict, spec: Spec) -> Result:
     if best is None:
         return Result(INFEASIBLE, None, None)
     return Result(OPTIMAL, best[0], {"chosen": best[1]})
-
-
-JOB_SHOP_BRUTE_FORCE_LIMIT = 1000
 
 
 def can_solve_job_shop(data: dict) -> bool:
@@ -174,9 +172,6 @@ def _job_shop_earliest(data: dict, spec: Spec, ops: list, edges: list, lowest: l
     return times
 
 
-BIN_PACKING_BRUTE_FORCE_LIMIT = 4096
-
-
 def can_solve_bin_packing(data: dict) -> bool:
     return (data["n_bins"] + 1) ** data["n_items"] <= BIN_PACKING_BRUTE_FORCE_LIMIT
 
@@ -193,9 +188,6 @@ def solve_bin_packing(data: dict, spec: Spec) -> Result:
     return Result(OPTIMAL, best[0], {"bin": best[1]})
 
 
-GRAPH_COLORING_BRUTE_FORCE_LIMIT = 5000
-
-
 def can_solve_graph_coloring(data: dict) -> bool:
     return (data["n_colors"] + 1) ** data["n_vertices"] <= GRAPH_COLORING_BRUTE_FORCE_LIMIT
 
@@ -210,9 +202,6 @@ def solve_graph_coloring(data: dict, spec: Spec) -> Result:
     if best is None:
         return Result(INFEASIBLE, None, None)
     return Result(OPTIMAL, best[0], {"color": best[1]})
-
-
-TRANSPORTATION_BRUTE_FORCE_LIMIT = 10000
 
 
 def can_solve_transportation(data: dict) -> bool:
@@ -243,9 +232,6 @@ def solve_transportation(data: dict, spec: Spec) -> Result:
     return Result(OPTIMAL, best[0], best[1])
 
 
-FACILITY_LOCATION_BRUTE_FORCE_LIMIT = 5000
-
-
 def can_solve_facility_location(data: dict) -> bool:
     n_sites, n_customers = data["n_sites"], data["n_customers"]
     candidates = sum(math.comb(n_sites, k) * k**n_customers for k in range(1, n_sites + 1))
@@ -268,6 +254,22 @@ def solve_facility_location(data: dict, spec: Spec) -> Result:
     return Result(OPTIMAL, best[0], best[1])
 
 
+def can_solve_tsp(data: dict) -> bool:
+    return math.factorial(data["n_cities"] - 1) <= TSP_BRUTE_FORCE_LIMIT
+
+
+def solve_tsp(data: dict, spec: Spec) -> Result:
+    best = None
+    for rest in itertools.permutations(range(1, data["n_cities"])):
+        solution = {"tour": [0, *rest]}
+        objective = check_tsp(data, spec, solution)
+        if objective is not None and (best is None or is_better("tsp", spec.objective, objective, best[0])):
+            best = (objective, solution)
+    if best is None:
+        return Result(INFEASIBLE, None, None)
+    return Result(OPTIMAL, best[0], best[1])
+
+
 CAN_SOLVE = {
     "assignment": can_solve_assignment,
     "production_planning": can_solve_production_planning,
@@ -278,6 +280,7 @@ CAN_SOLVE = {
     "graph_coloring": can_solve_graph_coloring,
     "transportation": can_solve_transportation,
     "facility_location": can_solve_facility_location,
+    "tsp": can_solve_tsp,
 }
 
 
@@ -291,4 +294,5 @@ SOLVERS = {
     "graph_coloring": solve_graph_coloring,
     "transportation": solve_transportation,
     "facility_location": solve_facility_location,
+    "tsp": solve_tsp,
 }

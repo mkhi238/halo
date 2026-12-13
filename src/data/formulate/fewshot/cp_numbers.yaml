@@ -1,0 +1,100 @@
+# Hand-written CP examples for statements that carry their own numbers; each is checked by a test.
+- description: |
+    A print shop schedules four jobs (0, 1, 2, 3) on a single press. Jobs cannot overlap and cannot be interrupted.
+    Job 3 cannot start until job 1 has finished. Each job's duration and earliest start hour are:
+
+    | Job | Duration (hours) | Earliest start (hour) |
+    |-----|------------------|-----------------------|
+    | 0   | 3                | 0                     |
+    | 1   | 2                | 1                     |
+    | 2   | 4                | 6                     |
+    | 3   | 2                | 2                     |
+
+    Schedule all four jobs so that the last job finishes as early as possible.
+  expected: {"status": "optimal", "objective": 11}
+  answer: |
+    <PARADIGM>CP</PARADIGM>
+    <MODEL>
+    from ortools.sat.python import cp_model
+
+
+    def solve(question):
+        """
+        Variables: start[j] is the integer start hour of job j (for j = 0, 1, 2, 3), bounded between its earliest
+        start release[j] and the planning horizon 17; end[j] = start[j] + duration[j]; makespan is the maximum end.
+        Objective: minimize makespan, the completion hour of the last job.
+        Constraints:
+        - each job j runs uninterrupted as an interval [start[j], start[j] + duration[j]) with durations [3, 2, 4, 2]
+        - no two jobs overlap on the single press (AddNoOverlap)
+        - release times: start[0] >= 0, start[1] >= 1, start[2] >= 6, start[3] >= 2
+        - precedence: start[3] >= start[1] + 2 (job 3 starts after job 1 finishes)
+        """
+        durations = [3, 2, 4, 2]
+        releases = [0, 1, 6, 2]
+        horizon = max(releases) + sum(durations)
+        model = cp_model.CpModel()
+        starts = [model.NewIntVar(releases[j], horizon, f"start_{j}") for j in range(4)]
+        ends = [model.NewIntVar(releases[j] + durations[j], horizon, f"end_{j}") for j in range(4)]
+        intervals = [model.NewIntervalVar(starts[j], durations[j], ends[j], f"job_{j}") for j in range(4)]
+        model.AddNoOverlap(intervals)
+        model.Add(starts[3] >= ends[1])
+        makespan = model.NewIntVar(0, horizon, "makespan")
+        model.AddMaxEquality(makespan, ends)
+        model.Minimize(makespan)
+        solver = cp_model.CpSolver()
+        status = solver.Solve(model)
+        if status == cp_model.INFEASIBLE:
+            return {"status": "infeasible", "objective": None, "solution": None}
+        return {"status": "optimal", "objective": round(solver.ObjectiveValue()), "solution": None}
+    </MODEL>
+- description: |
+    A regulator assigns integer broadcast channels between 1 and 10 to five radio towers (0, 1, 2, 3, 4).
+    Every tower receives one channel and no two towers share the same channel. Nearby tower pairs must have
+    channels separated by at least the required minimum gap:
+
+    | Tower pair | Minimum channel gap |
+    |------------|---------------------|
+    | (0, 1)     | 2                   |
+    | (1, 2)     | 3                   |
+    | (2, 3)     | 2                   |
+    | (3, 4)     | 2                   |
+    | (0, 4)     | 2                   |
+
+    Find an assignment that minimizes the highest channel number used.
+  expected: {"status": "optimal", "objective": 5}
+  answer: |
+    <PARADIGM>CP</PARADIGM>
+    <MODEL>
+    from ortools.sat.python import cp_model
+
+
+    def solve(question):
+        """
+        Variables: channel[t] is the integer channel in {1, ..., 10} assigned to tower t (for t = 0, 1, 2, 3, 4),
+        and highest is the maximum channel assigned across all five towers.
+        Objective: minimize highest.
+        Constraints:
+        - all five towers receive distinct channels: AddAllDifferent(channel)
+        - minimum separation |channel[i] - channel[j]| >= gap for pairs (0, 1) gap 2, (1, 2) gap 3, (2, 3) gap 2,
+          (3, 4) gap 2, and (0, 4) gap 2
+        - highest = max(channel[0], ..., channel[4])
+        """
+        n_towers = 5
+        max_channel = 10
+        pairs = [(0, 1, 2), (1, 2, 3), (2, 3, 2), (3, 4, 2), (0, 4, 2)]
+        model = cp_model.CpModel()
+        channels = [model.NewIntVar(1, max_channel, f"channel_{t}") for t in range(n_towers)]
+        model.AddAllDifferent(channels)
+        for i, j, gap in pairs:
+            distance = model.NewIntVar(0, max_channel, f"dist_{i}_{j}")
+            model.AddAbsEquality(distance, channels[i] - channels[j])
+            model.Add(distance >= gap)
+        highest = model.NewIntVar(1, max_channel, "highest")
+        model.AddMaxEquality(highest, channels)
+        model.Minimize(highest)
+        solver = cp_model.CpSolver()
+        status = solver.Solve(model)
+        if status == cp_model.INFEASIBLE:
+            return {"status": "infeasible", "objective": None, "solution": None}
+        return {"status": "optimal", "objective": round(solver.ObjectiveValue()), "solution": None}
+    </MODEL>

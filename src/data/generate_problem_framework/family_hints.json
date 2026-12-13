@@ -1,0 +1,105 @@
+{
+  "assignment": {
+    "concept": "Each task goes to exactly one worker (or is left out only if the story allows it); a worker's load is the sum over the tasks it gets. Objectives named min_max_load need one load variable per worker and an auxiliary L with load <= L for every worker, minimizing L. A fixed cost per used worker needs a 'worker used' indicator linked to every task the worker takes. Profit and cost are per assignment: multiply by the assignment indicator, never add them as constants.",
+    "milp": "Binary x[w][t]; sum over w of x[w][t] == 1 for each task; capacity as sum of size[t]*x[w][t] <= cap[w]; used[w] >= x[w][t] for each t when a fixed cost applies; conflicts as x[w][a] + x[w][b] <= 1 for every worker; together as x[w][a] == x[w][b] for every worker.",
+    "cp": "Integer worker[t] in 0..W-1 or Boolean x[w][t] with AddExactlyOne per task; conflicts as worker[a] != worker[b]; together as worker[a] == worker[b]; loads via sum of size[t]*x[w][t]; min_max_load via AddMaxEquality or L >= each load.",
+    "maxsat": "Hard: exactly one worker per task (at-least-one clause plus pairwise at-most-one), conflicts as (not x[w][a] or not x[w][b]). Soft: one unit clause (not x[w][t]) weighted by its cost for min_cost; capacity needs a pseudo-Boolean encoding of sum size*x <= cap."
+  },
+  "production_planning": {
+    "concept": "Inventory links periods: inv[t] = inv[t-1] + produce[t] - demand[t], with inv[-1] equal to the given initial inventory (a fixed number, not a variable). Production is in whole units. A setup indicator is 1 in any period with positive production, and production <= big-M * setup with M no smaller than the most that could be produced. Read whether demand must be met exactly, met at least, or is only a sale ceiling (max_profit) before writing the balance.",
+    "milp": "Integer produce[p][t] and inv[p][t] >= 0, binary setup[p][t]; balance rows per product and period; produce <= M*setup; min_lot as produce >= min_lot*setup; max_inventory as an upper bound on inv; end_stock as inv at the last period >= end_stock; min_peak_inventory as inv <= P for all p,t, minimizing P.",
+    "cp": "Integer produce and inv with domains from capacities; the balance as linear equalities; setup Booleans with produce >= 1 enforced if setup and produce == 0 enforced if not setup; min_lot as produce >= min_lot enforced if setup; exclusive products as at most one setup per period."
+  },
+  "knapsack": {
+    "concept": "One take/leave decision per item; every capacity dimension is its own constraint. Objectives other than max_value often add a value floor (target_value) as a hard constraint. min_max_usage needs an auxiliary variable above every dimension's usage. one_per_class means at most one item per class (exactly one only if the story says so).",
+    "milp": "Binary x[i]; sum weight[d][i]*x[i] <= capacity[d] for each dimension d; one_per_class as sum over the class <= 1; mandatory as x[i] == 1; min_items/max_items as count bounds on sum x.",
+    "cp": "Boolean x[i]; the same linear sums; AddAtMostOne per class; min_max_usage via AddMaxEquality over the dimension usages.",
+    "maxsat": "Hard: capacity as a pseudo-Boolean at-most constraint, at-most-one per class, unit clauses for mandatory items. Soft: unit clause x[i] weighted by value[i] for max_value (the solver minimizes the weight of falsified soft clauses)."
+  },
+  "set_cover": {
+    "concept": "Every element must be covered by at least one chosen set (multi_cover: at least its required number of chosen sets). Covering is >=, never ==. max_covered_weight trades coverage under a set limit and needs a covered indicator per element that can be 1 only if some chosen set contains it.",
+    "milp": "Binary choose[s]; for each element e, sum of choose[s] over sets containing e >= 1 (or >= its multiplicity); covered[e] <= that sum for max_covered_weight; max_sets as sum choose <= K.",
+    "cp": "Boolean choose[s]; AddBoolOr over the sets containing each element, or a linear >= for multi_cover; covered[e] implies the BoolOr.",
+    "maxsat": "Hard: one clause per element listing the sets that contain it. Soft: unit clause (not choose[s]) weighted by cost[s] for min_cost."
+  },
+  "job_shop": {
+    "concept": "Each job's operations run in the given order; two operations on the same machine may not overlap. No-overlap is a disjunction: one of the two finishes before the other starts. Big-M must be at least the horizon (the sum of all processing times, plus release dates if any). Tardiness is max(0, completion - due) and needs its own nonnegative variable; makespan is a variable at least every job's completion.",
+    "milp": "Continuous or integer start[j][o]; start[j][o+1] >= start[j][o] + p[j][o]; one binary per pair of operations sharing a machine with two big-M rows; makespan >= completion of each job's last operation; tardy[j] >= completion - due, tardy >= 0.",
+    "cp": "IntervalVar per operation; AddNoOverlap per machine; precedence as start >= end of the previous operation; makespan via AddMaxEquality over job ends; no_wait as start == end of the previous operation."
+  },
+  "bin_packing": {
+    "concept": "Each item goes into exactly one bin; a bin's load is at most its capacity; a bin counts as used only through an indicator that every item in it forces on, and that is 0 when the bin is empty (used[b] <= sum of x[i][b]), so a rule or objective counting used bins never counts an empty one. Break symmetry (bin b used only if bin b-1 is used) only when bins are identical.",
+    "milp": "Binary x[i][b] and used[b]; sum over b of x[i][b] == 1; sum size[i]*x[i][b] <= capacity*used[b]; used[b] <= sum over i of x[i][b]; conflicts as x[a][b] + x[c][b] <= 1 for each bin; min_bins as minimizing sum used.",
+    "cp": "Integer bin[i] or Boolean x[i][b] with AddExactlyOne; loads as linear sums; conflicts as bin[a] != bin[c]; together as bin[a] == bin[c].",
+    "maxsat": "Hard: exactly-one per item, capacity as a pseudo-Boolean at-most per bin, x[i][b] implies used[b]. Soft: unit clause (not used[b]) of weight 1 for min_bins."
+  },
+  "graph_coloring": {
+    "concept": "Adjacent vertices get different colors; the number of colors used is counted through a color-used indicator that every vertex with that color forces on. separation means adjacent colors must differ by at least a gap, which is a disjunction, not a single inequality.",
+    "milp": "Binary x[v][c] and used[c]; sum over c of x[v][c] == 1; x[u][c] + x[v][c] <= used[c] for each edge and color; separation as |col[u] - col[v]| >= gap with col[v] = sum c*x[v][c] and one binary per edge for the sign.",
+    "cp": "Integer color[v]; color[u] != color[v] per edge; separation via AddAbsEquality or a two-sided disjunction with a Boolean; the color count via AddMaxEquality(max_color, colors) + 1 when colors are numbered from 0 and used without gaps.",
+    "maxsat": "Hard: each vertex has at least one color and at most one, and (not x[u][c] or not x[v][c]) per edge and color, x[v][c] implies used[c]. Soft: unit clause (not used[c]) for min_colors."
+  },
+  "transportation": {
+    "concept": "Flow x[s][c] from each source to each customer; each source ships at most its supply; each customer receives exactly its demand unless the objective is max_profit, where demand is only a ceiling. Fixed charges and min_shipment need a route-used indicator with x <= cap*used and x >= min*used. Bottleneck cost is the largest per-unit cost over routes actually used, not over all routes.",
+    "milp": "Integer x[s][c] >= 0; sum over c <= supply[s]; sum over s == demand[c] (<= demand[c] for max_profit); binary used[s][c] with x <= M*used where M = min(supply, demand); bottleneck as B >= cost[s][c]*used[s][c].",
+    "cp": "Integer x with domain 0..min(supply, demand); the same linear rows; used Booleans with x >= 1 enforced if used and x == 0 if not; bottleneck via AddMaxEquality over cost*used."
+  },
+  "facility_location": {
+    "concept": "Each customer is served by exactly one open facility; a customer can be assigned only to an open site (assign <= open). p_median minimizes total weighted distance with exactly p sites open; p_center minimizes the largest distance a customer travels, which needs an auxiliary variable above every assigned distance. Fixed opening costs multiply the open indicator.",
+    "milp": "Binary open[f] and assign[c][f]; sum over f of assign[c][f] == 1; assign[c][f] <= open[f]; capacity as sum demand[c]*assign[c][f] <= cap[f]*open[f]; p_center as D >= sum over f of dist[c][f]*assign[c][f] for each c.",
+    "cp": "Boolean open and assign with AddExactlyOne per customer and assign implies open; p_center via AddMaxEquality over each customer's assigned distance.",
+    "maxsat": "Hard: one clause per customer over its allowed sites, at-most-one per customer, (not assign[c][f] or open[f]). Soft: (not open[f]) weighted by the fixed cost and (not assign[c][f]) weighted by the service cost."
+  },
+  "product_mix": {
+    "concept": "Produce amounts per product, each resource used at most its availability. A ratio between two products is a linear row (a - r*b >= 0), never a division. A share limit bounds one product against the total of all products.",
+    "milp": "Variables x[p] >= 0 (integer when the story counts whole units); sum usage[r][p]*x[p] <= available[r]; share as x[p] <= share*sum x; ratio as x[a] - ratio*x[b] >= 0."
+  },
+  "blending": {
+    "concept": "Decide amounts of each ingredient; content limits apply to the blend as a fraction of the total amount, so multiply the limit by the total rather than dividing by it. Decide whether bounds apply to each ingredient or to the aggregate before writing them.",
+    "milp": "Variables amount[i] >= 0; total = sum amount; content as sum content[i][k]*amount[i] <= limit[k]*total; max_share as amount[i] <= share*total; availability as an upper bound on amount[i]; min_use with a binary used[i]: amount >= min*used, amount <= avail*used."
+  },
+  "bulk_shipping": {
+    "concept": "A transportation network where sources ship to sinks within route capacities; source_share limits one source's part of the total shipped; sink_ratio fixes proportions between sinks as linear rows. min_max_source_load needs an auxiliary variable above every source's outflow.",
+    "milp": "Variables x[s][k] >= 0 with route capacities as bounds; supply and demand rows; share as outflow[s] <= share*total; min_usage via a binary per route."
+  },
+  "tsp": {
+    "concept": "One closed tour visiting every city exactly once, starting at city 0. Each city has exactly one outgoing and one incoming leg, and subtours must be excluded: MTZ positions in MILP, AddCircuit in CP (all-different successors alone allow subtours). Precedence a before b compares positions along the tour from city 0. min_max_leg minimizes the longest leg actually used.",
+    "milp": "Binary x[i][j] for i != j; out-degree and in-degree rows equal 1; MTZ with u[0] = 0, 1 <= u[i] <= n-1 and u[i] - u[j] + n*x[i][j] <= n-1 for i, j != 0; precedence as u[a] + 1 <= u[b]; must_follow as x[a][b] == 1; forbidden as x[i][j] == 0; min_max_leg as z >= cost[i][j]*x[i][j].",
+    "cp": "Boolean arc[i, j] for i != j in AddCircuit([(i, j, arc[i, j]), ...]); forbidden as arc[i, j] == 0; must_follow as arc[i, j] == 1. Position variables with position[0] = 0 and position[j] == position[i] + 1 OnlyEnforceIf(arc[i, j]) for j != 0 only: the closing leg back to city 0 gets no position constraint, or every tour is infeasible. Precedence as position[a] < position[b]. min_cost as sum(cost[i][j] * arc[i, j]); min_max_leg as z >= cost[i][j] OnlyEnforceIf(arc[i, j]). Never index a Python list with a solver variable (cost[succ[i]], position[succ[i]] raise TypeError); write every term through the arc literals."
+  },
+  "network_flow": {
+    "concept": "Flow conservation at every node: out minus in equals the node's supply (negative supply means the node needs flow); in max_flow every node other than source and sink passes on exactly what it receives, and the value is the source's net outflow. Flow may pass through intermediate nodes. Arc capacity bounds each arc; node_capacity bounds total inflow. min_shipment and max_arcs need an arc-used indicator with flow <= cap*used and flow >= min*used.",
+    "milp": "Integer flow[i][j] with 0 <= flow <= capacity[i][j]; one balance row per node; binary used[i][j] with flow <= capacity*used; maximize the source's out minus in for max_flow.",
+    "cp": "Integer flow with domain 0..capacity; the same linear rows; used Booleans with flow >= min enforced if used and flow == 0 if not; sum of used <= max_arcs."
+  },
+  "diet": {
+    "concept": "Choose whole servings of each food; every nutrient requirement is a lower bound (>=), caps are upper bounds (<=). Counting different foods served, or excluding pairs, needs a served indicator linked both ways: servings >= served and servings <= M*served with M at least the most servings the plan could ever need. max_nutrient keeps cost within the budget as a constraint.",
+    "milp": "Integer servings[f] >= 0 and binary served[f]; sum content[f][k]*servings[f] >= requirement[k]; servings <= M*served and servings >= served; min_variety as sum served >= K; exclusive as served[a] + served[b] <= 1.",
+    "cp": "Integer servings with a finite domain; served Booleans with servings >= 1 enforced if served and servings == 0 if not; exclusive as AddBoolOr([not served[a], not served[b]])."
+  },
+  "aircraft_landing": {
+    "concept": "Each plane lands inside its own time window [earliest, latest]. Separation depends on which plane lands first, so it is a disjunction: one order binary per pair chooses which of the two separation inequalities holds, with big-M at least the span of all windows plus the largest separation. Early and late minutes are separate nonnegative variables (early >= target - landing, late >= landing - target), each with its own penalty rate. Maximizing the smallest gap needs a gap variable bounded by every pairwise difference through the same order binaries; with a fixed landing order only consecutive pairs matter.",
+    "milp": "Integer landing[p] with bounds [earliest[p], latest[p]]; binary before[a][b] for a < b; landing[b] - landing[a] >= separation[a][b] - M*(1 - before[a][b]) and landing[a] - landing[b] >= separation[b][a] - M*before[a][b]; early[p] >= target[p] - landing[p], late[p] >= landing[p] - target[p]; a late indicator with landing[p] - M*is_late[p] <= target[p] for max_late.",
+    "cp": "IntVar landing[p] over the window; one BoolVar per pair with the two separation inequalities enforced by it and its negation; makespan via AddMaxEquality; precedence and fixed order as strict inequalities."
+  },
+  "facility_dispersion": {
+    "concept": "Select exactly p sites. A pair's distance counts only when both sites are selected, which is a product of two binaries: linearize it with a pair variable that can be 1 only if both sites are (z <= x_a, z <= x_b; maximizing pushes it up). Maximizing the smallest distance needs a variable D bounded by each pair's distance only when both sites are open, via big-M at least the largest distance.",
+    "milp": "Binary x[s] with sum x == p; for max_sum, z[a][b] <= x[a], z[a][b] <= x[b], maximize sum distance*z; for max_min, D + M*x[a] + M*x[b] <= distance[a][b] + 2M; forbidden pairs and min_distance as x[a] + x[b] <= 1.",
+    "cp": "BoolVar per site with sum == p; D <= distance[a][b] enforced only if both sites are selected (OnlyEnforceIf both literals); pair literals implying each site for max_sum."
+  },
+  "flow_shop": {
+    "concept": "Every job visits the machines in the same fixed order, so each job's start on machine k+1 is at least its end on machine k (exactly equal under no-wait). Two jobs on one machine may not overlap, a disjunction with one order binary per pair and machine and big-M at least the sum of all processing times plus the latest release. A permutation flow shop uses one order binary per pair, shared by every machine. Tardiness is max(0, completion - due) as its own nonnegative variable.",
+    "milp": "Integer start[j][k] >= 0; start[j][k+1] >= start[j][k] + p[j][k]; for each pair (a, b) and machine k: start[b][k] >= start[a][k] + p[a][k] - M*(1 - y) and start[a][k] >= start[b][k] + p[b][k] - M*y; makespan >= start[j][last] + p[j][last].",
+    "cp": "IntervalVar per operation and AddNoOverlap per machine; chain constraints between consecutive machines; for a permutation, one BoolVar per job pair enforcing the same order on every machine."
+  },
+  "unit_commitment": {
+    "concept": "Each unit and period has an on/off decision and an output: output is 0 when off and between min_output and max_output when on (min*on <= output <= max*on). A startup is on now and off in the previous period (off before period 0), linked by start >= on[t] - on[t-1]; startup and fixed costs multiply these indicators, never constants. Ramp limits bound the change in output in both directions.",
+    "milp": "Binary on[u][t] and start[u][t], integer output[u][t]; output - min*on >= 0, output - max*on <= 0; start[u][t] - on[u][t] + on[u][t-1] >= 0; sum over u of output >= demand[t]; reserve as sum max_output[u]*on[u][t] >= demand + reserve.",
+    "cp": "BoolVar on and start, IntVar output with min*on <= output <= max*on; start >= on[t] - on[t-1]; ramp as two linear inequalities."
+  },
+  "cutting_stock": {
+    "concept": "Pieces are cut from rolls; each roll's pieces total at most its length, and each item's pieces over all rolls equal its demand exactly. Without enumerating cutting patterns, index rolls explicitly: an upper bound on rolls is the total number of pieces, with a used indicator per roll (pieces fit only in a used roll) and used[k] >= used[k+1] to break symmetry between identical rolls. Waste is the length of the rolls used minus the demanded length, so with fixed demand minimizing waste weighs each roll by its length. A per-roll rule about which items share a roll needs a 'roll holds item i' indicator linked both ways to the piece count.",
+    "milp": "Binary used[s][k], integer cut[s][k][i], binary holds[s][k][i]; sum length[i]*cut <= stock_length[s]*used; sum over all rolls of cut[.][.][i] == demand[i]; cut <= demand[i]*holds and cut >= holds; incompatible as holds[a] + holds[b] <= 1 per roll.",
+    "cp": "BoolVar used per roll, IntVar cut per roll and item; capacity as a linear sum against stock_length*used; holds Booleans with cut >= 1 if holds and cut == 0 if not; AddImplication(used[k], used[k-1]) for symmetry."
+  }
+}

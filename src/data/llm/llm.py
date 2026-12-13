@@ -30,6 +30,7 @@ MAX_ATTEMPTS = 6
 MAX_BACKOFF_S = 60.0
 REQUEST_TIMEOUT_S = 600.0
 PROMPT_CHARS_PER_TOKEN = 2
+OPENROUTER_TEACHER = "deepseek/deepseek-v4.1-flash-1017"
 LEDGER_DDL = """
 CREATE SCHEMA IF NOT EXISTS spend;
 CREATE TABLE IF NOT EXISTS spend.calls (
@@ -121,9 +122,9 @@ def _error_message(response: httpx.Response) -> str:
         error = body.get("error")
         if isinstance(error, dict) and isinstance(error.get("message"), str):
             return error["message"]
-        for field in ("error", "message", "detail"):
-            if isinstance(body.get(field), str):
-                return body[field]
+        for key in ("error", "message", "detail"):
+            if isinstance(body.get(key), str):
+                return body[key]
     return json.dumps(body)[:500]
 
 

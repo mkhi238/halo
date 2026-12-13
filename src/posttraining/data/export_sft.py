@@ -4,29 +4,36 @@ import argparse
 import hashlib
 import json
 import logging
-import tempfile
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
 
 from src.data.formulate.formulate import SYSTEM_PROMPT, build_request
-from src.data.formulate.response_format import format_answer
+from src.data.formulate.response_format import (
+    QUESTION_ARGUMENT,
+    format_answer,
+    milp_code_flaw,
+    numbers_in_text_request,
+    stated_numbers,
+    with_data_literal,
+)
+from src.data.formulate.score_candidate import PASSED, score_candidate
 from src.data.generate_numbers.generate_numbers import INSTANCES_PER_PROBLEM
 from src.data.generate_problem_framework.family_catalog import FAMILIES
+from src.data.generate_problem_framework.problem_types import Instance, Spec
 from src.data.paradigms import PARADIGMS
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
+from src.data.problem_frameworks.problem_store import SPLITS, assign_splits, get_instances, split_for
 from src.data.problem_samples.sample_ids import sample_id
-from src.data.store import database_path, open_read_only
+from src.data.store import database_path, open_read_only, write_export
 from src.eval.benchmark_overlap import MIN_JACCARD, NGRAM_SIZE, DescriptionIndex, benchmark_index
 
 logger = logging.getLogger(__name__)
 
-EVAL_PERCENT = 10
-GRPO_PERCENT = 20
 VAL_PERCENT = 10
-SPLITS = {"train", "grpo", "eval"}
 CASE_FILES = {"eval": "heldout", "grpo": "grpo"}
 ANSWER_FILES = {"train": "train", "val": "val"}
 FILES = {
@@ -51,30 +58,10 @@ class GeneratedProblem:
     instances: list[dict]
 
 
-def split_for(problem_id: str) -> str:
-    """Return the split a problem_id hashes into; all its rewordings and paradigms share it."""
-    bucket = int.from_bytes(hashlib.sha256(problem_id.encode()).digest(), "big") % 100
-    if bucket < EVAL_PERCENT:
-        return "eval"
-    return "grpo" if bucket < EVAL_PERCENT + GRPO_PERCENT else "train"
-
-
 def is_validation(problem_id: str) -> bool:
     """Whether a train problem is held out for SFT validation, by a hash independent of split_for."""
     digest = hashlib.sha256(f"validation:{problem_id}".encode()).digest()
     return int.from_bytes(digest, "big") % 100 < VAL_PERCENT
-
-
-def assign_splits(con: duckdb.DuckDBPyConnection) -> int:
-    """Fill the split of every generated problem that has none and return how many were filled."""
-    missing = con.execute(
-        "SELECT problem_id FROM problem_frameworks.problems WHERE source = 'generated' AND split IS NULL"
-    ).fetchall()
-    con.executemany(
-        "UPDATE problem_frameworks.problems SET split = ? WHERE problem_id = ?",
-        [(split_for(problem_id), problem_id) for (problem_id,) in missing],
-    )
-    return len(missing)
 
 
 def _resolve_split(problem_id: str, recorded: str | None) -> str:
@@ -118,8 +105,121 @@ def _load_generated_problems(con: duckdb.DuckDBPyConnection) -> dict[str, Genera
     return problems
 
 
-def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]], dict]:
-    """Build the training splits, generated evaluation cases, and leakage audit."""
+def balance_paradigms(rows: list[dict]) -> list[dict]:
+    """Keep at most as many rows of each paradigm as the smallest paradigm has, chosen by a stable hash."""
+    by_paradigm = defaultdict(list)
+    for row in rows:
+        by_paradigm[row["paradigm"]].append(row)
+    keep = min(map(len, by_paradigm.values()), default=0)
+    kept = {
+        row["sample_id"]
+        for group in by_paradigm.values()
+        for row in sorted(group, key=lambda row: hashlib.sha256(row["sample_id"].encode()).digest())[:keep]
+    }
+    return [row for row in rows if row["sample_id"] in kept]
+
+
+def data_in_code_row(
+    con: duckdb.DuckDBPyConnection, problem_id: str, paradigm: str, code: str, family: str, description: str
+) -> tuple[dict, str, tuple[Instance, ...]] | str:
+    """The row stating the first optimal instance's numbers, answered by the verified code with that data written in,
+    its answer code and the instance that code must solve; or why the code cannot be rewritten."""
+    instance = next(i for i in get_instances(con, problem_id) if i.result.status == OPTIMAL)
+    question = stated_numbers(description, instance.data)
+    try:
+        answer = with_data_literal(code, instance.data)
+    except ValueError as error:
+        return str(error)
+    flaw = milp_code_flaw(answer) if paradigm == "milp" else None
+    if flaw is not None:
+        return flaw
+    row = {
+        "sample_id": sample_id(paradigm, problem_id, "data"),
+        "problem_id": problem_id,
+        "variant": 0,
+        "paradigm": paradigm,
+        "family": family,
+        "source": "generated",
+        "numbers_in_text": True,
+        "prompt": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": numbers_in_text_request(paradigm, question)},
+            {"role": "assistant", "content": format_answer(paradigm, answer)},
+        ],
+    }
+    return row, answer, (Instance({QUESTION_ARGUMENT: question}, instance.result),)
+
+
+def data_in_code_rows(
+    con: duckdb.DuckDBPyConnection, splits: dict[str, str], excluded: set[str], workers: int
+) -> tuple[dict[str, list[dict]], Counter]:
+    """Train and val rows from every rule-verified formulation, each kept only if its rewritten answer reproduces
+    the instance's status and objective; also why the others were dropped."""
+    verified = con.execute(
+        """
+        SELECT v.problem_id, v.paradigm, v.code, p.family, p.objective, p.constraints, d.text
+        FROM problem_samples.verified_formulations v
+        JOIN problem_frameworks.problems p USING (problem_id)
+        JOIN problem_samples.descriptions d USING (problem_id)
+        QUALIFY row_number() OVER (PARTITION BY v.problem_id, v.paradigm ORDER BY d.variant) = 1
+        ORDER BY v.problem_id, v.paradigm
+        """
+    ).fetchall()
+    dropped = Counter()
+    graded = []
+    for problem_id, paradigm, code, family, objective, constraints, description in verified:
+        if problem_id in excluded or splits.get(problem_id) not in ANSWER_FILES:
+            continue
+        built = data_in_code_row(con, problem_id, paradigm, code, family, description)
+        if isinstance(built, str):
+            dropped[built] += 1
+        else:
+            graded.append((*built, Spec(objective, tuple(json.loads(constraints)))))
+
+    def grade(item: tuple[dict, str, tuple[Instance, ...], Spec]) -> str | None:
+        row, answer, asked, spec = item
+        verdict = score_candidate(row["family"], spec, asked, answer, check_solution=False)
+        return None if verdict.outcome == PASSED else f"{verdict.outcome}: {verdict.reason}"
+
+    rows: dict[str, list[dict]] = {name: [] for name in ANSWER_FILES.values()}
+    with ThreadPoolExecutor(workers) as pool:
+        for (row, *_), failure in zip(graded, pool.map(grade, graded), strict=True):
+            if failure is None:
+                rows[ANSWER_FILES[splits[row["problem_id"]]]].append(row)
+            else:
+                dropped[failure[:80]] += 1
+    return rows, dropped
+
+
+def overlap_audit(
+    benchmarks: DescriptionIndex, descriptions: dict[str, list[str]], splits: dict[str, str]
+) -> tuple[Counter, set[str], set[str]]:
+    """Benchmark matches by table, the problems they block, and train problems near-duplicating a held-out one."""
+    benchmark_overlap = Counter()
+    blocked = set()
+    unseen = DescriptionIndex()
+    for problem_id, texts in descriptions.items():
+        matches = set().union(*(benchmarks.find(text) for text in texts))
+        if matches:
+            benchmark_overlap.update(matches)
+            blocked.add(problem_id)
+        elif splits[problem_id] != "train":
+            for text in texts:
+                unseen.add(text, problem_id)
+    cross_split = {
+        problem_id
+        for problem_id, texts in descriptions.items()
+        if splits[problem_id] == "train" and problem_id not in blocked and any(unseen.find(text) for text in texts)
+    }
+    return benchmark_overlap, blocked, cross_split
+
+
+def build_export(
+    con: duckdb.DuckDBPyConnection, balance: bool = False, verified_only: bool = False, workers: int = 1
+) -> tuple[dict[str, list[dict]], dict]:
+    """Build the training splits, generated evaluation cases, and leakage audit; balance caps the train paradigms.
+    verified_only keeps in train and val only answers from a rule-verified formulation: those rewritten for a
+    numbers-in-text story, and the verified code itself with the data written in, re-graded on `workers` threads."""
     benchmarks, benchmark_counts = benchmark_index(con)
     problems = _load_generated_problems(con)
     recorded: dict[str, str] = {}
@@ -139,28 +239,27 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
         if not text.strip():
             raise ValueError(f"{problem_id}: empty generated description")
         descriptions[problem_id].append(text)
+    numbered = con.execute(
+        """
+        SELECT d.problem_id, d.text, c.paradigm, c.code
+        FROM problem_samples.numbered_descriptions d
+        JOIN problem_samples.numbered_candidates c USING (problem_id)
+        WHERE c.outcome = 'passed' AND (NOT ? OR c.based_on IS NOT NULL)
+        QUALIFY row_number() OVER (PARTITION BY d.problem_id, c.paradigm ORDER BY c.attempt) = 1
+        ORDER BY d.problem_id, c.paradigm
+        """,
+        [verified_only],
+    ).fetchall()
+    for problem_id, text, _, _ in numbered:
+        descriptions[problem_id].append(text)
+    # A numbers-in-text answer replaces the generic answers of its own problem and paradigm in train and val.
+    replaced = {(problem_id, paradigm) for problem_id, _, paradigm, _ in numbered}
 
     splits = {
         problem_id: _resolve_split(problem_id, recorded.get(problem_id))
         for problem_id in recorded.keys() | descriptions.keys()
     }
-    benchmark_overlap = Counter()
-    blocked = set()
-    unseen = DescriptionIndex()
-    for problem_id, texts in descriptions.items():
-        matches = set().union(*(benchmarks.find(text) for text in texts))
-        if matches:
-            benchmark_overlap.update(matches)
-            blocked.add(problem_id)
-        elif splits[problem_id] != "train":
-            for text in texts:
-                unseen.add(text, problem_id)
-
-    cross_split = {
-        problem_id
-        for problem_id, texts in descriptions.items()
-        if splits[problem_id] == "train" and problem_id not in blocked and any(unseen.find(text) for text in texts)
-    }
+    benchmark_overlap, blocked, cross_split = overlap_audit(benchmarks, descriptions, splits)
     rows: dict[str, list[dict]] = {name: [] for name in FILES}
     for paradigm in PARADIGMS:
         candidates = con.execute(
@@ -192,6 +291,7 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
                 "paradigm": paradigm,
                 "family": problem.family,
                 "source": "generated",
+                "numbers_in_text": False,
                 "prompt": [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {
@@ -206,16 +306,52 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
                     **row,
                     "objective": problem.objective,
                     "constraints": problem.constraints,
-                    "instances": problem.instances,
+                    "instances": [i for i in problem.instances if i["status"] == OPTIMAL],
                 }
                 rows[CASE_FILES[split]].append(case)
-            if code is not None and split in ANSWER_FILES:
+            if (
+                code is not None
+                and split in ANSWER_FILES
+                and not verified_only
+                and (problem_id, paradigm) not in replaced
+            ):
                 if not code.strip():
                     raise ValueError(f"{paradigm}/{problem_id}/{variant}: passed candidate has empty code")
                 answer = {"role": "assistant", "content": format_answer(paradigm, code)}
                 rows[ANSWER_FILES[split]].append({**row, "prompt": [*row["prompt"], answer]})
 
+    for problem_id, text, paradigm, code in numbered:
+        split = splits[problem_id]
+        if problem_id in blocked or problem_id in cross_split or split not in ANSWER_FILES:
+            continue
+        rows[ANSWER_FILES[split]].append(
+            {
+                "sample_id": sample_id(paradigm, problem_id, "numbers"),
+                "problem_id": problem_id,
+                "variant": 0,
+                "paradigm": paradigm,
+                "family": problems[problem_id].family,
+                "source": "generated",
+                "numbers_in_text": True,
+                "prompt": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": numbers_in_text_request(paradigm, text)},
+                    {"role": "assistant", "content": format_answer(paradigm, code)},
+                ],
+            }
+        )
+
+    dropped = Counter()
+    if verified_only:
+        converted, dropped = data_in_code_rows(con, splits, blocked | cross_split, workers)
+        for split, split_rows in converted.items():
+            rows[split] += split_rows
+
+    if balance:
+        rows["train"] = balance_paradigms(rows["train"])
     audit = {
+        "balanced_train_paradigms": balance,
+        "verified_only": verified_only,
         "files": {split: {"name": name, "contents": note} for split, (name, note) in FILES.items()},
         "benchmark_rows": benchmark_counts,
         "audited_generated_problems": len(descriptions),
@@ -228,7 +364,16 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
             split: dict(Counter(row["paradigm"] for row in split_rows)) for split, split_rows in rows.items()
         },
         "problems_by_split_and_paradigms": {},
+        "generic_answers_replaced": dict(sorted(Counter(paradigm for _, paradigm in replaced).items())),
+        "data_in_code_dropped": dict(dropped),
+        "numbers_in_text_rows": {
+            split: sum(row["numbers_in_text"] for row in rows[split]) for split in ANSWER_FILES.values()
+        },
     }
+    for split in ANSWER_FILES.values():
+        audit[f"{split}_rows_by_family_and_paradigm"] = dict(
+            sorted(Counter(f"{row['family']} {row['paradigm']}" for row in rows[split]).items())
+        )
     for split, split_rows in rows.items():
         by_problem = defaultdict(set)
         for row in split_rows:
@@ -238,24 +383,17 @@ def build_export(con: duckdb.DuckDBPyConnection) -> tuple[dict[str, list[dict]],
     return rows, audit
 
 
-def export_sft(db_path: Path, output_dir: Path) -> dict:
+def export_sft(
+    db_path: Path, output_dir: Path, balance: bool = False, verified_only: bool = False, workers: int = 1
+) -> dict:
     """Write all JSONL files and their audit to a fresh local directory."""
     if output_dir.exists():
         raise FileExistsError(f"output directory already exists: {output_dir}")
     with open_read_only(db_path) as con:
-        rows, audit = build_export(con)
+        rows, audit = build_export(con, balance, verified_only, workers)
     if not (rows["train"] and rows["val"]):
         raise ValueError("SFT export requires at least one verified, audited example in both splits")
-    output_dir.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output_dir.parent) as temp:
-        staged = Path(temp) / "export"
-        staged.mkdir()
-        for split, split_rows in rows.items():
-            with (staged / FILES[split][0]).open("w", encoding="utf-8") as file:
-                for row in split_rows:
-                    file.write(json.dumps(row, ensure_ascii=False) + "\n")
-        (staged / "audit.json").write_text(json.dumps(audit, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        staged.rename(output_dir)
+    write_export({FILES[split][0]: split_rows for split, split_rows in rows.items()}, audit, output_dir)
     return audit
 
 
@@ -264,6 +402,13 @@ def main() -> None:
     parser.add_argument("--db", type=Path, default=database_path())
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--assign-splits", action="store_true", help="fill missing problem splits in the DB and exit")
+    parser.add_argument(
+        "--balance-paradigms", action="store_true", help="cap each paradigm's train rows at the smallest one's count"
+    )
+    parser.add_argument(
+        "--verified-only", action="store_true", help="train and val take only answers from rule-verified formulations"
+    )
+    parser.add_argument("--workers", type=int, default=1, help="threads re-grading the data-in-code answers")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.assign_splits:
@@ -272,7 +417,7 @@ def main() -> None:
     elif args.out_dir is None:
         parser.error("--out-dir is required unless --assign-splits is given")
     else:
-        export_sft(args.db, args.out_dir)
+        export_sft(args.db, args.out_dir, args.balance_paradigms, args.verified_only, args.workers)
 
 
 if __name__ == "__main__":

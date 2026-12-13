@@ -1,0 +1,95 @@
+# Hand-written MILP examples for statements that carry their own numbers; each is checked by a test.
+- description: |
+    A workshop makes chairs and tables. A chair needs 2 hours of carpentry and 1 hour of finishing; a table needs
+    5 hours of carpentry and 3 hours of finishing. This week there are 120 carpentry hours and 60 finishing hours.
+    Each chair earns $30 of profit and each table $100. At most 40% of the pieces made can be tables, and only whole
+    pieces can be made. How many chairs and tables should the workshop make to earn the most profit?
+  expected: {"status": "optimal", "objective": 1930}
+  answer: |
+    <PARADIGM>MILP</PARADIGM>
+    <MODEL>
+    import numpy as np
+    from scipy.optimize import Bounds, LinearConstraint, milp
+
+
+    def solve(data):
+        """
+        Variables: x[0] = chairs made, x[1] = tables made; whole numbers, at least 0.
+        Objective: maximize profit 30*x[0] + 100*x[1].
+        Constraints:
+        - carpentry hours: 2*x[0] + 5*x[1] <= 120
+        - finishing hours: 1*x[0] + 3*x[1] <= 60
+        - at most 40% of the pieces are tables: x[1] <= 0.4*(x[0] + x[1]), so -0.4*x[0] + 0.6*x[1] <= 0
+        """
+        profit = np.array([30, 100], dtype=float)
+        rows = np.array(
+            [
+                [2, 5],  # carpentry
+                [1, 3],  # finishing
+                [-0.4, 0.6],  # tables at most 40% of pieces
+            ]
+        )
+        upper = np.array([120, 60, 0], dtype=float)
+        result = milp(
+            -profit,
+            constraints=[LinearConstraint(rows, -np.inf, upper)],
+            integrality=np.ones(2),
+            bounds=Bounds(0, np.inf),
+        )
+        if result.status == 2:
+            return {"status": "infeasible", "objective": None, "solution": None}
+        return {"status": "optimal", "objective": float(-result.fun), "solution": None}
+    </MODEL>
+- description: |
+    A grain company ships wheat from two silos to three mills. The North silo holds 50 tons and the South silo
+    holds 70 tons. The mills need exactly 30, 40 and 35 tons. Shipping one ton costs:
+
+    | Silo  | Mill 1 | Mill 2 | Mill 3 |
+    |-------|--------|--------|--------|
+    | North | 4      | 6      | 9      |
+    | South | 5      | 3      | 7.5    |
+
+    Wheat can be shipped in any amount. Find the cheapest shipping plan.
+  expected: {"status": "optimal", "objective": 510}
+  answer: |
+    <PARADIGM>MILP</PARADIGM>
+    <MODEL>
+    import numpy as np
+    from scipy.optimize import Bounds, LinearConstraint, milp
+
+
+    def solve(data):
+        """
+        Variables: x[s][m] = tons shipped from silo s (0 = North, 1 = South) to mill m (0, 1, 2 for Mills 1 to 3),
+        stored at position 3*s + m; any amount at least 0.
+        Objective: minimize the sum of cost[s][m] * x[s][m].
+        Constraints:
+        - silo s ships at most its stock: x[s][0] + x[s][1] + x[s][2] <= 50 for North, <= 70 for South
+        - mill m gets exactly its need: x[0][m] + x[1][m] = 30, 40, 35 for Mills 1, 2, 3
+        """
+        cost = np.array([[4, 6, 9], [5, 3, 7.5]], dtype=float)
+        stock = [50, 70]
+        need = [30, 40, 35]
+        rows, lower, upper = [], [], []
+        for s in range(2):
+            row = np.zeros(6)
+            row[3 * s : 3 * s + 3] = 1
+            rows.append(row)
+            lower.append(-np.inf)
+            upper.append(stock[s])
+        for m in range(3):
+            row = np.zeros(6)
+            row[m] = row[3 + m] = 1
+            rows.append(row)
+            lower.append(need[m])
+            upper.append(need[m])
+        result = milp(
+            cost.flatten(),
+            constraints=[LinearConstraint(np.array(rows), lower, upper)],
+            integrality=np.zeros(6),
+            bounds=Bounds(0, np.inf),
+        )
+        if result.status == 2:
+            return {"status": "infeasible", "objective": None, "solution": None}
+        return {"status": "optimal", "objective": float(result.fun), "solution": None}
+    </MODEL>

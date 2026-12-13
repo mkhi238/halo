@@ -1,5 +1,5 @@
 # Gemma-4 26B-A4B full SFT on the formulation dataset, EP=8 on one 8-GPU node.
-# Based on examples/sft/gemma4/gemma4-26b-a4b-ultrachat-ep.yaml; launch through src/posttraining/sft/run.py.
+# Based on examples/sft/gemma4/gemma4-26b-a4b-ultrachat-ep.yaml; launch through src/posttraining/sft/hf_jobs.py.
 
 model_name_or_path: google/gemma-4-26B-A4B-it
 moe_balancing: none
@@ -19,18 +19,18 @@ max_length: 8192
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 8
-num_train_epochs: 2.0
+num_train_epochs: 1.0
 
 learning_rate: 5.0e-06
 lr_scheduler_type: cosine
 warmup_steps: 10
-weight_decay: 0.075
+weight_decay: 0.05
 
-# Early stopping by selection: Halo refuses load_best_model_at_end under EP, so only the lowest-eval-loss checkpoint is kept.
+# One checkpoint per epoch; the one to report is chosen on the benchmark dev prompts, not on validation loss.
 eval_strategy: steps
 eval_steps: 10
 eval_on_start: true
-save_strategy: best
+save_strategy: epoch
 metric_for_best_model: eval_loss
 greater_is_better: false
 save_total_limit: 1
@@ -39,7 +39,7 @@ output_dir: /mnt/halo/checkpoints/gemma-formulation
 
 logging_steps: 1
 logging_first_step: true
-report_to: none
+report_to: mlflow
 remove_unused_columns: false
 dataloader_num_workers: 2
 
@@ -47,3 +47,5 @@ use_peft: false
 
 assistant_message_template: "<|turn>model\n"
 pad_token: <pad>
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true

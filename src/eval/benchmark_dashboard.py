@@ -7,18 +7,37 @@ Run: python -m src.eval.benchmark_dashboard [--db PATH] [--mlflow URI]
 
 import argparse
 import logging
+import re
 from collections import defaultdict
 from pathlib import Path
 
 import duckdb
 from mlflow.tracking import MlflowClient
 
+from src.data.store import data_root, database_path
+
 logger = logging.getLogger(__name__)
 
 EXPERIMENT = "formulation-sft"
 RESULT_SCHEMAS = {"evals": "base", "sft": "sft"}
-HEADLINE = ("industryor", "mamo_complex", "optmath_bench")
+COMBINED_HARD = ("industryor", "mamo_complex", "optmath_bench")
+HEADLINE = COMBINED_HARD
 MODEL_FAMILIES = ("gemma", "nemotron")
+SFT_RUN_ID_RE = re.compile(r"^sft-(.+)-step-?(\d+)$")
+KEY_TRAIN_PARAMS = (
+    "learning_rate",
+    "num_train_epochs",
+    "weight_decay",
+    "warmup_steps",
+    "per_device_train_batch_size",
+    "gradient_accumulation_steps",
+    "max_length",
+    "seed",
+    "lr_scheduler_type",
+    "expert_parallel_size",
+    "use_peft",
+    "model_name_or_path",
+)
 SUPERSEDED_DDL = """
 CREATE TABLE IF NOT EXISTS evals.superseded (
     result_schema VARCHAR NOT NULL,
@@ -29,8 +48,8 @@ CREATE TABLE IF NOT EXISTS evals.superseded (
     CHECK (run_id IS NOT NULL OR benchmark IS NOT NULL)
 )
 """
-DEFAULT_DB = Path.home() / "formulation-data" / "formulation.duckdb"
-DEFAULT_MLFLOW = f"sqlite:///{Path.home() / 'formulation-data' / 'mlflow' / 'mlflow.db'}"
+DEFAULT_DB = database_path()
+DEFAULT_MLFLOW = f"sqlite:///{data_root() / 'mlflow' / 'mlflow.db'}"
 
 
 def mark_superseded(
@@ -79,21 +98,36 @@ def run_scores(con: duckdb.DuckDBPyConnection) -> list[dict]:
 
 
 def run_metrics(run: dict) -> dict[str, float]:
-    """Pass rate and counts per benchmark, over the headline three and over all current benchmarks; a superseded
+    """Pass rate and counts per benchmark, Combined (3 Hard) micro/macro, and all-benchmark micro/macro; a superseded
     benchmark is logged under benchmark/superseded/ and left out of the totals."""
-    metrics, totals = {}, {"headline": defaultdict(int), "all": defaultdict(int)}
+    metrics: dict[str, float] = {}
+    totals = {"combined_3_hard": defaultdict(int), "all": defaultdict(int)}
+    hard_rates: list[float] = []
+    all_rates: list[float] = []
     for benchmark, counts in run["counts"].items():
         old = benchmark in run["superseded_benchmarks"]
         prefix = f"benchmark/superseded/{benchmark}" if old else f"benchmark/{benchmark}"
-        metrics |= _outcome_metrics(prefix, counts)
+        bm = _outcome_metrics(prefix, counts)
+        metrics |= bm
         if not old:
             for result, count in counts.items():
                 totals["all"][result] += count
-                if benchmark in HEADLINE:
-                    totals["headline"][result] += count
-    for name, counts in totals.items():
-        if counts:
-            metrics |= _outcome_metrics(f"benchmark/{name}", counts)
+                if benchmark in COMBINED_HARD:
+                    totals["combined_3_hard"][result] += count
+            if counts.get("passed", 0) + counts.get("failed", 0) > 0:
+                rate = bm[f"{prefix}/pass_rate"]
+                all_rates.append(rate)
+                if benchmark in COMBINED_HARD:
+                    hard_rates.append(rate)
+    if totals["combined_3_hard"]:
+        metrics |= _outcome_metrics("benchmark/combined_3_hard", totals["combined_3_hard"])
+        metrics |= _outcome_metrics("benchmark/headline", totals["combined_3_hard"])
+    if totals["all"]:
+        metrics |= _outcome_metrics("benchmark/all", totals["all"])
+    if hard_rates:
+        metrics["benchmark/macro_3_hard/pass_rate"] = sum(hard_rates) / len(hard_rates)
+    if all_rates:
+        metrics["benchmark/macro_all/pass_rate"] = sum(all_rates) / len(all_rates)
     return metrics
 
 
@@ -107,13 +141,47 @@ def _outcome_metrics(prefix: str, counts: dict[str, int]) -> dict[str, float]:
     }
 
 
+def parse_sft_run_id(run_id: str) -> tuple[str, int] | None:
+    """Parse an SFT benchmark run_id like 'sft-<train_run>-step-<N>' into (train_run, step), or None."""
+    match = SFT_RUN_ID_RE.match(run_id)
+    if match is None:
+        return None
+    return match.group(1), int(match.group(2))
+
+
+def log_repro_metadata(client: MlflowClient, run_name: str, tags: dict[str, str], terminate: bool = True) -> str:
+    """Attach reproducibility tags to the latest active MLflow run of run_name and optionally mark it FINISHED."""
+    experiment = client.get_experiment_by_name(EXPERIMENT)
+    if experiment is None:
+        raise ValueError(f"MLflow experiment {EXPERIMENT!r} does not exist")
+    runs = client.search_runs(
+        [experiment.experiment_id],
+        f"tags.mlflow.runName = '{run_name}'",
+        order_by=["attributes.start_time DESC"],
+        max_results=1,
+    )
+    if not runs:
+        raise ValueError(f"no active MLflow run named {run_name!r} in experiment {EXPERIMENT!r}")
+    run_id = runs[0].info.run_id
+    for key, value in tags.items():
+        client.set_tag(run_id, key, str(value))
+    if terminate:
+        client.set_terminated(run_id)
+    return run_id
+
+
 def publish(con: duckdb.DuckDBPyConnection, client: MlflowClient) -> int:
-    """Create or update one MLflow run per graded run; returns how many were written."""
+    """Create or update one MLflow run per graded run and sync SFT metrics/params with training runs."""
     experiment = client.get_experiment_by_name(EXPERIMENT)
     experiment_id = experiment.experiment_id if experiment else client.create_experiment(EXPERIMENT)
+    all_runs = client.search_runs([experiment_id], order_by=["attributes.start_time ASC"], max_results=1000)
     existing = {
-        r.data.tags["bench.run_id"]: r.info.run_id
-        for r in client.search_runs([experiment_id], "tags.`bench.kind` = 'benchmark'", max_results=1000)
+        r.data.tags["bench.run_id"]: r
+        for r in all_runs
+        if r.data.tags.get("bench.kind") == "benchmark" and "bench.run_id" in r.data.tags
+    }
+    training_runs = {
+        r.info.run_name: r for r in all_runs if r.data.tags.get("bench.kind") != "benchmark" and r.info.run_name
     }
     runs = run_scores(con)
     for run in runs:
@@ -121,7 +189,10 @@ def publish(con: duckdb.DuckDBPyConnection, client: MlflowClient) -> int:
         status = "superseded" if run["superseded"] else "current"
         name = f"{'superseded/' if run['superseded'] else ''}bench/{family}/{stage}/{run['run_id']}"
         key = f"{run['schema']}.{run['run_id']}"
-        mlflow_id = existing.get(key) or client.create_run(experiment_id, run_name=name).info.run_id
+        bench_run = existing.get(key)
+        mlflow_id = bench_run.info.run_id if bench_run else client.create_run(experiment_id, run_name=name).info.run_id
+        existing_params = set(bench_run.data.params) if bench_run else set()
+        parsed = parse_sft_run_id(run["run_id"]) if stage == "sft" else None
         tags = {
             "mlflow.runName": name,
             "bench.kind": "benchmark",
@@ -130,10 +201,28 @@ def publish(con: duckdb.DuckDBPyConnection, client: MlflowClient) -> int:
             "bench.stage": stage,
             "bench.status": status,
             "bench.model_name": run["model"],
+            "repro.duckdb_run_id": run["run_id"],
+            "repro.schema": run["schema"],
+            "repro.checkpoint_step": str(parsed[1]) if parsed is not None else "0",
         }
+        metrics = run_metrics(run)
+        if parsed is not None:
+            train_name, step = parsed
+            train_run = training_runs.get(train_name)
+            if train_run is not None:
+                tags["repro.training_run"] = train_name
+                for tkey, tval in train_run.data.tags.items():
+                    if tkey.startswith("repro.") and tkey not in tags:
+                        tags[tkey] = tval
+                for param in KEY_TRAIN_PARAMS:
+                    if param in train_run.data.params and param not in existing_params:
+                        client.log_param(mlflow_id, param, train_run.data.params[param])
+                        existing_params.add(param)
+                for metric, value in metrics.items():
+                    client.log_metric(train_run.info.run_id, metric, float(value), step=step)
         for tag, value in tags.items():
             client.set_tag(mlflow_id, tag, value)
-        for metric, value in run_metrics(run).items():
+        for metric, value in metrics.items():
             client.log_metric(mlflow_id, metric, float(value), step=0)
         client.set_terminated(mlflow_id)
     return len(runs)

@@ -56,22 +56,24 @@ def _jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _optimind_answer(value: str) -> float | None:
+    """The gold objective, written either bare or as a one-element list such as [18.0]; None where the source marks
+    the problem as having no solution."""
+    if value.strip() == NO_SOLUTION:
+        return None
+    answer = json.loads(value)
+    if isinstance(answer, list):
+        (answer,) = answer
+    return float(answer)
+
+
 def _parse_optimind(name: str, path: Path, source: dict) -> list[dict]:
     with path.open(encoding="utf-8-sig", newline="") as handle:
         records = list(csv.DictReader(handle))
     return [
-        _row(f"{name}-{i:03d}", i, r["question"], _answer(r["answer"]), r["problem_class"], r)
+        _row(f"{name}-{i:03d}", i, r["question"], _optimind_answer(r["answer"]), r["problem_class"], r)
         for i, r in enumerate(records)
         if r["question"].strip()
-    ]
-
-
-def _parse_mamo(name: str, path: Path, source: dict) -> list[dict]:
-    excluded = set(source.get("exclude_ids", ()))
-    return [
-        _row(f"{name}-{r['id']:03d}", i, r["Question"], _answer(r["Answer"]), r["Type"], r)
-        for i, r in enumerate(_jsonl(path))
-        if r["id"] not in excluded
     ]
 
 
@@ -112,7 +114,7 @@ def _parse_dcp(name: str, path: Path, source: dict) -> list[dict]:
 
 PARSERS: dict[str, Callable[[str, Path, dict], list[dict]]] = {
     "industryor": _parse_optimind,
-    "mamo_complexlp": _parse_mamo,
+    "mamo_complex": _parse_optimind,
     "optmath_bench": _parse_optimind,
     "logior": _parse_logior,
     "dcp_bench_open": _parse_dcp,

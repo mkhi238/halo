@@ -6,7 +6,8 @@ import duckdb
 import httpx
 import pytest
 
-from src.data.formulate.score_candidate import CandidateRun
+from src.data.formulate.score_candidate import CandidateRun, run_candidate
+from src.eval import score_benchmarks
 from src.eval.score_benchmarks import export_eval, matches_answer, request_answer, run_eval, run_model, score_answer
 
 GOOD = "<PARADIGM>milp</PARADIGM><MODEL>def solve(data):\n    return {'status': 'optimal', 'objective': 42.0, 'solution': {}}</MODEL>"
@@ -20,6 +21,11 @@ def test_score_answer_pass_fail_and_malformed():
     assert outcome == "failed" and "expected 42.0" in reason and code
     assert score_answer(CRASH, "q", 42.0)[0] == "failed"
     assert score_answer("no tags here", "q", 42.0)[0] == "failed"
+
+
+def test_an_answer_the_code_filter_rejects_is_unverified_not_failed():
+    outcome, reason, _ = score_answer(GOOD.replace("<MODEL>", "<MODEL>import sys\n"), "q", 42.0)
+    assert outcome == "unverified" and reason == "rejected: disallowed import: sys"
 
 
 def test_export_eval_writes_one_row_per_problem(tmp_path, monkeypatch):
@@ -80,9 +86,10 @@ def test_matches_answer_allows_the_rounding_of_stored_answers(objective, answer,
     assert matches_answer(objective, answer) is matched
 
 
-def test_score_answer_rounded_gold_timeout_and_question_data():
+def test_score_answer_rounded_gold_timeout_and_question_data(monkeypatch):
     assert score_answer(GOOD.replace("42.0", "41.99842"), "q", 42.0)[0] == "passed"
-    hang = "<PARADIGM>milp</PARADIGM><MODEL>import signal, time\ndef solve(data):\n    signal.alarm(1)\n    time.sleep(5)</MODEL>"
+    monkeypatch.setattr(score_benchmarks, "run_candidate", partial(run_candidate, timeout_s=1))
+    hang = "<PARADIGM>milp</PARADIGM><MODEL>import time\ndef solve(data):\n    time.sleep(5)</MODEL>"
     assert score_answer(hang, "q", 42.0)[:2] == ("unverified", "timeout")
     reads = "<PARADIGM>milp</PARADIGM><MODEL>def solve(data):\n    return {'status': 'optimal', 'objective': len(data['question']), 'solution': None}</MODEL>"
     assert score_answer(reads, "abc", 3.0)[0] == "passed"
@@ -121,7 +128,9 @@ def test_model_command_scores_endpoint_responses_and_skips_unlabeled_tasks(tmp_p
         assert "42.0" in code and instances == [{"question": "labeled question"}]
         return CandidateRun([{"ok": {"status": "optimal", "objective": 42.0}}], None)
 
-    monkeypatch.setattr("src.eval.score_benchmarks.httpx.Client", partial(httpx.Client, transport=httpx.MockTransport(respond)))
+    monkeypatch.setattr(
+        "src.eval.score_benchmarks.httpx.Client", partial(httpx.Client, transport=httpx.MockTransport(respond))
+    )
     monkeypatch.setattr("src.eval.score_benchmarks.run_candidate", candidate)
     args = argparse.Namespace(
         data=tmp_path / "benchmark.jsonl",

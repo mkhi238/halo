@@ -66,9 +66,22 @@ def grade(prompts: Path, answers: Path, out: Path, checkout: Path) -> None:
                     path = Path(tmp) / "candidate.py"
                     path.write_text(code, encoding="utf-8")
                     result = subprocess.run(
-                        [sys.executable, "-m", "evaluation.check", str(path), "--problem", key,
-                         "--solver", "cpmpy_python", "--instance-count", "1000000"],
-                        cwd=checkout, capture_output=True, text=True, check=False,
+                        [
+                            sys.executable,
+                            "-m",
+                            "evaluation.check",
+                            str(path),
+                            "--problem",
+                            key,
+                            "--solver",
+                            "cpmpy_python",
+                            "--instance-count",
+                            "1000000",
+                        ],
+                        cwd=checkout,
+                        capture_output=True,
+                        text=True,
+                        check=False,
                     )
                 if result.returncode not in (0, 1) or not result.stdout.strip():
                     raise RuntimeError(f"DCP-Bench evaluator stopped for {key}: {result.stderr.strip()}")

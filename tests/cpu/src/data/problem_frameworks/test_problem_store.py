@@ -5,7 +5,13 @@ import pytest
 
 from src.data.generate_problem_framework.problem_types import Instance, Problem, Result, Spec
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
-from src.data.problem_frameworks.problem_store import ensure_problem_frameworks, get_instances, write_problem
+from src.data.problem_frameworks.problem_store import (
+    ensure_problem_frameworks,
+    get_grading_instances,
+    get_instances,
+    write_problem,
+    write_rule_instances,
+)
 from src.data.problem_samples.sample_store import ensure_problem_samples
 
 PROBLEM = Problem(
@@ -26,8 +32,16 @@ def test_the_two_schemas_get_their_tables():
     assert tables == {
         ("problem_frameworks", "problems"),
         ("problem_frameworks", "instances"),
+        ("problem_frameworks", "rule_instances"),
+        ("problem_frameworks", "rule_coverage"),
         ("problem_samples", "descriptions"),
         ("problem_samples", "candidates"),
+        ("problem_samples", "numbered_descriptions"),
+        ("problem_samples", "numbered_candidates"),
+        ("problem_samples", "verified_formulations"),
+        ("problem_samples", "formulation_texts"),
+        ("problem_samples", "reasoning_traces"),
+        ("problem_samples", "failed_verifications"),
     }
 
 
@@ -61,3 +75,21 @@ def test_a_failed_write_leaves_no_partial_problem():
         write_problem(con, "assignment-s1-00000", PROBLEM)
     assert con.execute("SELECT count(*) FROM problem_frameworks.problems").fetchone() == (1,)
     assert con.execute("SELECT count(*) FROM problem_frameworks.instances").fetchone() == (2,)
+
+
+def test_grading_uses_the_stored_then_the_rule_instances_and_refuses_before_they_are_drawn():
+    con = duckdb.connect()
+    ensure_problem_frameworks(con)
+    write_problem(con, "assignment-s1-00000", PROBLEM)
+    with pytest.raises(LookupError):
+        get_grading_instances(con, "assignment-s1-00000")
+    extra = Instance({"n_agents": 3}, Result(OPTIMAL, 9, {"assign": [0, 1, 2]}))
+    write_rule_instances(con, "assignment-s1-00000", (extra,), 12, 10)
+    assert [i.data for i in get_grading_instances(con, "assignment-s1-00000")] == [
+        {"n_agents": 1},
+        {"n_agents": 2},
+        {"n_agents": 3},
+    ]
+    assert con.execute("SELECT * FROM problem_frameworks.rule_coverage").fetchall() == [
+        ("assignment-s1-00000", 1, 12, 10)
+    ]
