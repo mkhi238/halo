@@ -19,25 +19,12 @@ DEMAND_BREAKABLE = ("min_lot", "max_setups", "end_stock")
 COSTED = ("min_cost", "max_profit")
 
 
-def active(data: dict, spec: Spec, key: str) -> list:
-    return data[key] if key in spec.constraints else []
-
-
 def initial_of(data: dict, spec: Spec) -> list[int]:
     return data["initial_inventory"] if "initial_inventory" in spec.constraints else [0] * data["n_products"]
 
 
 def breakable(spec: Spec) -> tuple[str, ...]:
     return ("end_stock",) if spec.objective == "max_profit" else DEMAND_BREAKABLE
-
-
-def is_int_grid(value: object, rows: int, columns: int) -> bool:
-    return (
-        isinstance(value, list)
-        and len(value) == rows
-        and all(isinstance(row, list) and len(row) == columns for row in value)
-        and all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for row in value for v in row)
-    )
 
 
 def sample_size(rng: np.random.Generator, tiny: bool) -> dict:

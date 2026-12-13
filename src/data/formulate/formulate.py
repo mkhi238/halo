@@ -41,9 +41,14 @@ from src.data.llm.llm import BudgetExceeded, ProviderError, chat
 from src.data.llm.llm_job_pool import run_jobs
 from src.data.paradigms import PARADIGMS, Paradigm
 from src.data.paradigms.solver_status import OPTIMAL
-from src.data.problem_frameworks.problem_store import ensure_problem_frameworks, get_grading_instances, get_instances
+from src.data.problem_frameworks.problem_store import (
+    ensure_problem_frameworks,
+    get_grading_instances,
+    get_instances,
+    stored_spec,
+)
 from src.data.problem_samples.sample_store import ensure_problem_samples
-from src.data.store import connect
+from src.data.store import connect, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -141,68 +146,6 @@ def fewshot_messages(paradigm: Paradigm, numbers_in_text: bool = False) -> list[
     return messages
 
 
-def formulate(
-    paradigm: Paradigm,
-    problem_id: str,
-    variant: int,
-    description: str,
-    spec: Spec,
-    family_name: str,
-    instances: tuple[Instance, ...],
-    teacher: Teacher = DEFAULT_TEACHER,
-    first_attempt: int = 0,
-    hints: bool = False,
-) -> list[Candidate]:
-    """One attempt plus one repair attempt when the first fails; every attempt is returned for the record."""
-    family = FAMILIES[family_name]
-    request = build_request(paradigm, description, family.solution_text)
-    if hints:
-        request += teacher_hint(family_name, paradigm)
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}, *fewshot_messages(paradigm)]
-    messages.append({"role": "user", "content": request})
-    return _attempts(
-        paradigm,
-        problem_id,
-        variant,
-        messages,
-        lambda code: score_candidate(family_name, spec, instances, code),
-        MAX_TOKENS,
-        teacher,
-        first_attempt,
-    )
-
-
-def formulate_with_numbers(
-    paradigm: Paradigm,
-    problem_id: str,
-    description: str,
-    spec: Spec,
-    family_name: str,
-    result: Result,
-    verified: tuple[str, dict],
-    teacher: Teacher = DEFAULT_TEACHER,
-    first_attempt: int = 0,
-) -> list[Candidate]:
-    """Rewrite a verified formulation (its code and this story's data) for a story that states its numbers; graded on
-    status and objective with solve given only the text."""
-    code, data = verified
-    request = numbers_in_text_request(paradigm, description) + REWRITE_REQUEST.format(code=code, data=json.dumps(data))
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT + NUMBERS_IN_TEXT_RULES},
-        *fewshot_messages(paradigm, numbers_in_text=True),
-        {"role": "user", "content": request},
-    ]
-    asked = (Instance({QUESTION_ARGUMENT: description}, result),)
-
-    def score(code: str) -> Verdict:
-        flaw = numbers_in_text_flaw(code)
-        if flaw is not None:
-            return Verdict(FAILED, flaw)
-        return score_candidate(family_name, spec, asked, code, check_solution=False)
-
-    return _attempts(paradigm, problem_id, 0, messages, score, NUMBERS_MAX_TOKENS, teacher, first_attempt)
-
-
 def _attempts(
     paradigm: Paradigm,
     problem_id: str,
@@ -265,6 +208,95 @@ def _attempts(
     return candidates
 
 
+def _numbers_in_text_attempts(
+    paradigm: Paradigm,
+    problem_id: str,
+    description: str,
+    request: str,
+    spec: Spec,
+    family_name: str,
+    result: Result,
+    code_flaw: Callable[[str], str | None],
+    teacher: Teacher,
+    first_attempt: int,
+) -> list[Candidate]:
+    """Attempts at a numbers-in-text answer, refused on a form flaw and graded on status and objective only."""
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT + NUMBERS_IN_TEXT_RULES},
+        *fewshot_messages(paradigm, numbers_in_text=True),
+        {"role": "user", "content": numbers_in_text_request(paradigm, description) + request},
+    ]
+    asked = (Instance({QUESTION_ARGUMENT: description}, result),)
+
+    def score(code: str) -> Verdict:
+        flaw = code_flaw(code)
+        if flaw is not None:
+            return Verdict(FAILED, flaw)
+        return score_candidate(family_name, spec, asked, code, check_solution=False)
+
+    return _attempts(paradigm, problem_id, 0, messages, score, NUMBERS_MAX_TOKENS, teacher, first_attempt)
+
+
+def formulate(
+    paradigm: Paradigm,
+    problem_id: str,
+    variant: int,
+    description: str,
+    spec: Spec,
+    family_name: str,
+    instances: tuple[Instance, ...],
+    teacher: Teacher = DEFAULT_TEACHER,
+    first_attempt: int = 0,
+    hints: bool = False,
+) -> list[Candidate]:
+    """One attempt plus one repair attempt when the first fails; every attempt is returned for the record."""
+    family = FAMILIES[family_name]
+    request = build_request(paradigm, description, family.solution_text)
+    if hints:
+        request += teacher_hint(family_name, paradigm)
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}, *fewshot_messages(paradigm)]
+    messages.append({"role": "user", "content": request})
+    return _attempts(
+        paradigm,
+        problem_id,
+        variant,
+        messages,
+        lambda code: score_candidate(family_name, spec, instances, code),
+        MAX_TOKENS,
+        teacher,
+        first_attempt,
+    )
+
+
+def formulate_with_numbers(
+    paradigm: Paradigm,
+    problem_id: str,
+    description: str,
+    spec: Spec,
+    family_name: str,
+    result: Result,
+    verified: tuple[str, dict],
+    teacher: Teacher = DEFAULT_TEACHER,
+    first_attempt: int = 0,
+) -> list[Candidate]:
+    """Rewrite a verified formulation (its code and this story's data) for a story that states its numbers; graded on
+    status and objective with solve given only the text."""
+    code, data = verified
+    request = REWRITE_REQUEST.format(code=code, data=json.dumps(data))
+    return _numbers_in_text_attempts(
+        paradigm,
+        problem_id,
+        description,
+        request,
+        spec,
+        family_name,
+        result,
+        numbers_in_text_flaw,
+        teacher,
+        first_attempt,
+    )
+
+
 def _pending(
     con: duckdb.DuckDBPyConnection,
     paradigm: Paradigm,
@@ -292,6 +324,10 @@ def _pending(
     ).fetchall()
 
 
+def _candidate_id(paradigm: Paradigm, problem_id: str, variant: int, attempt: int) -> str:
+    return f"{paradigm}/{problem_id}-v{variant}-a{attempt}"
+
+
 def _write(con: duckdb.DuckDBPyConnection, paradigm: Paradigm, candidate: Candidate) -> None:
     con.execute(
         "INSERT INTO problem_samples.candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -308,6 +344,33 @@ def _write(con: duckdb.DuckDBPyConnection, paradigm: Paradigm, candidate: Candid
             candidate.tokens_in,
             candidate.tokens_out,
             candidate.cost_usd,
+        ],
+    )
+
+
+def _write_numbered(
+    con: duckdb.DuckDBPyConnection, paradigm: Paradigm, candidates: list[Candidate], based_on: str
+) -> None:
+    con.executemany(
+        "INSERT INTO problem_samples.numbered_candidates (candidate_id, problem_id, paradigm, attempt, model,"
+        " code, outcome, failure_reason, tokens_in, tokens_out, cost_usd, based_on)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            [
+                f"{paradigm}/{c.problem_id}-numbers-a{c.attempt}",
+                c.problem_id,
+                paradigm,
+                c.attempt,
+                c.model,
+                c.code,
+                c.outcome,
+                c.reason,
+                c.tokens_in,
+                c.tokens_out,
+                c.cost_usd,
+                based_on,
+            ]
+            for c in candidates
         ],
     )
 
@@ -346,7 +409,7 @@ def formulate_pending(
                 pid,
                 variant,
                 text,
-                Spec(objective, tuple(json.loads(constraints))),
+                stored_spec(objective, constraints),
                 family,
                 instances_by_problem[pid],
                 teacher,
@@ -357,14 +420,9 @@ def formulate_pending(
         ]
         labelled = {f"{job[0]} v{job[1]}": (paradigm, *job) for job in jobs}
         for candidates in run_jobs(formulate, labelled, workers):
-            con.begin()
-            try:
+            with transaction(con):
                 for candidate in candidates:
                     _write(con, paradigm, candidate)
-                con.commit()
-            except Exception:
-                con.rollback()
-                raise
             final = candidates[-1]
             counts[final.outcome] = counts.get(final.outcome, 0) + 1
             logger.info("%s v%d: %s %s", final.problem_id, final.variant, final.outcome, final.reason or "")
@@ -398,10 +456,6 @@ def verify_problem(
     if final.outcome != PASSED:
         return problem_id, candidates, None
     return problem_id, candidates, (_candidate_id(paradigm, problem_id, variant, final.attempt), final.code)
-
-
-def _candidate_id(paradigm: Paradigm, problem_id: str, variant: int, attempt: int) -> str:
-    return f"{paradigm}/{problem_id}-v{variant}-a{attempt}"
 
 
 def _pending_verification(
@@ -472,7 +526,7 @@ def verify_pending(
             con, paradigm, limit, problem_ids, families
         ):
             earlier = _earlier_answers(con, paradigm, pid, regrade_failed=teacher is None)
-            spec = Spec(objective, tuple(json.loads(constraints)))
+            spec = stored_spec(objective, constraints)
             instances = get_grading_instances(con, pid)
             jobs[pid] = (
                 paradigm,
@@ -486,8 +540,7 @@ def verify_pending(
                 gets_hint(pid, hints),
             )
         for problem_id, candidates, verified in run_jobs(verify_problem, jobs, workers):
-            con.begin()
-            try:
+            with transaction(con):
                 for candidate in candidates:
                     _write(con, paradigm, candidate)
                 if verified is None or candidates:
@@ -500,10 +553,6 @@ def verify_pending(
                         "INSERT INTO problem_samples.verified_formulations VALUES (?, ?, ?, ?, ?)",
                         [problem_id, paradigm, verified[0], verified[1], len(jobs[problem_id][4])],
                     )
-                con.commit()
-            except Exception:
-                con.rollback()
-                raise
             kind = "none" if verified is None else "new" if candidates else "reused"
             counts[kind] += 1
             logger.info("%s: %s", problem_id, kind)
@@ -550,7 +599,7 @@ def formulate_numbered_pending(
                 paradigm,
                 pid,
                 text,
-                Spec(objective, tuple(json.loads(constraints))),
+                stored_spec(objective, constraints),
                 family,
                 Result(OPTIMAL, opt, None),
                 (code, json.loads(data)),
@@ -560,32 +609,22 @@ def formulate_numbered_pending(
             for pid, text, family, objective, constraints, opt, data, _, code, next_attempt in pending
         }
         for candidates in run_jobs(formulate_with_numbers, labelled, workers):
-            con.executemany(
-                "INSERT INTO problem_samples.numbered_candidates (candidate_id, problem_id, paradigm, attempt, model,"
-                " code, outcome, failure_reason, tokens_in, tokens_out, cost_usd, based_on)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    [
-                        f"{paradigm}/{c.problem_id}-numbers-a{c.attempt}",
-                        c.problem_id,
-                        paradigm,
-                        c.attempt,
-                        c.model,
-                        c.code,
-                        c.outcome,
-                        c.reason,
-                        c.tokens_in,
-                        c.tokens_out,
-                        c.cost_usd,
-                        based_on[c.problem_id],
-                    ]
-                    for c in candidates
-                ],
-            )
+            _write_numbered(con, paradigm, candidates, based_on[candidates[0].problem_id])
             final = candidates[-1]
             counts[final.outcome] = counts.get(final.outcome, 0) + 1
             logger.info("%s: %s %s", final.problem_id, final.outcome, (final.reason or "")[:200])
     return counts
+
+
+def _translation_flaw(paradigm: Paradigm, code: str) -> str | None:
+    """The numbers-in-text form flaw of a translated answer, then, in MILP, its scipy.optimize.milp flaw."""
+    flaw = numbers_in_text_flaw(code)
+    if flaw is not None or paradigm != "milp":
+        return flaw
+    try:
+        return milp_code_flaw(unround(code))
+    except SyntaxError as error:
+        return f"syntax error: {error.msg}"
 
 
 def formulate_pair_counterpart(
@@ -601,32 +640,66 @@ def formulate_pair_counterpart(
     first_attempt: int = 0,
 ) -> list[Candidate]:
     """Translate a passing numbered formulation into the opposite paradigm and verify on the problem's optimum."""
-    request = numbers_in_text_request(target_paradigm, description) + TRANSLATE_REQUEST.format(
+    request = TRANSLATE_REQUEST.format(
         source_paradigm=source_paradigm.upper(),
         target_paradigm=target_paradigm.upper(),
         code=source_code,
     )
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT + NUMBERS_IN_TEXT_RULES},
-        *fewshot_messages(target_paradigm, numbers_in_text=True),
-        {"role": "user", "content": request},
-    ]
-    asked = (Instance({QUESTION_ARGUMENT: description}, result),)
+    return _numbers_in_text_attempts(
+        target_paradigm,
+        problem_id,
+        description,
+        request,
+        spec,
+        family_name,
+        result,
+        lambda code: _translation_flaw(target_paradigm, code),
+        teacher,
+        first_attempt,
+    )
 
-    def score(code: str) -> Verdict:
-        flaw = numbers_in_text_flaw(code)
-        if flaw is not None:
-            return Verdict(FAILED, flaw)
-        if target_paradigm == "milp":
-            try:
-                milp_flaw = milp_code_flaw(unround(code))
-            except SyntaxError as error:
-                return Verdict(FAILED, f"syntax error: {error.msg}")
-            if milp_flaw is not None:
-                return Verdict(FAILED, milp_flaw)
-        return score_candidate(family_name, spec, asked, code, check_solution=False)
 
-    return _attempts(target_paradigm, problem_id, 0, messages, score, NUMBERS_MAX_TOKENS, teacher, first_attempt)
+def _paired_train_problems(con: duckdb.DuckDBPyConnection, family: str) -> int:
+    """Train problems of the family with a passed numbered answer in both MILP and CP."""
+    return con.execute(
+        """
+        SELECT count(*) FROM (
+            SELECT c.problem_id FROM problem_samples.numbered_candidates c
+            JOIN problem_frameworks.problems p USING (problem_id)
+            WHERE p.source = 'generated' AND p.split = 'train' AND p.family = ?
+              AND c.outcome = 'passed' AND c.paradigm IN ('milp', 'cp')
+            GROUP BY c.problem_id HAVING count(DISTINCT c.paradigm) = 2
+        )
+        """,
+        [family],
+    ).fetchone()[0]
+
+
+def _unpaired_train_problems(
+    con: duckdb.DuckDBPyConnection, family: str, source: Paradigm, target: Paradigm
+) -> list[tuple]:
+    """Train problems of the family passed in `source` with no numbered answer in `target`: the story, spec, optimum,
+    the source answer (id, code, rewritten ones first) and the next target attempt number."""
+    return con.execute(
+        """
+        SELECT d.problem_id, d.text, p.family, p.objective, p.constraints, d.true_optimum,
+               c.candidate_id, c.code,
+               coalesce((SELECT max(x.attempt) + 1 FROM problem_samples.numbered_candidates x
+                         WHERE x.problem_id = d.problem_id AND x.paradigm = $target), 0)
+        FROM problem_samples.numbered_descriptions d
+        JOIN problem_frameworks.problems p USING (problem_id)
+        JOIN problem_samples.numbered_candidates c ON c.problem_id = d.problem_id
+          AND c.paradigm = $source AND c.outcome = 'passed'
+        WHERE p.source = 'generated' AND p.split = 'train' AND p.family = $family
+          AND NOT EXISTS (
+              SELECT 1 FROM problem_samples.numbered_candidates x
+              WHERE x.problem_id = d.problem_id AND x.paradigm = $target
+          )
+        QUALIFY row_number() OVER (PARTITION BY d.problem_id ORDER BY (c.based_on IS NOT NULL) DESC, c.attempt) = 1
+        ORDER BY hash(d.problem_id)
+        """,
+        {"family": family, "source": source, "target": target},
+    ).fetchall()
 
 
 def formulate_pair_counterparts(
@@ -645,65 +718,15 @@ def formulate_pair_counterparts(
             if "milp" in FAMILIES[f].paradigms and "cp" in FAMILIES[f].paradigms
         ]
         labelled: dict[str, tuple] = {}
-        based_on: dict[str, str] = {}
-        target_by_key: dict[str, Paradigm] = {}
+        source_of: dict[str, tuple[Paradigm, str]] = {}
         for fam in wanted:
-            existing_pairs = con.execute(
-                """
-                SELECT count(*) FROM (
-                    SELECT c.problem_id FROM problem_samples.numbered_candidates c
-                    JOIN problem_frameworks.problems p USING (problem_id)
-                    WHERE p.source = 'generated' AND p.split = 'train' AND p.family = ?
-                      AND c.outcome = 'passed' AND c.paradigm IN ('milp', 'cp')
-                    GROUP BY c.problem_id HAVING count(DISTINCT c.paradigm) = 2
-                )
-                """,
-                [fam],
-            ).fetchone()[0]
+            existing_pairs = _paired_train_problems(con, fam)
             deficit = pair_target - existing_pairs
             if deficit <= 0:
                 continue
             planned = int(deficit * 1.15) + 4
-            m_only = con.execute(
-                """
-                SELECT d.problem_id, d.text, p.family, p.objective, p.constraints, d.true_optimum,
-                       c.candidate_id, c.code,
-                       coalesce((SELECT max(x.attempt) + 1 FROM problem_samples.numbered_candidates x
-                                 WHERE x.problem_id = d.problem_id AND x.paradigm = 'cp'), 0)
-                FROM problem_samples.numbered_descriptions d
-                JOIN problem_frameworks.problems p USING (problem_id)
-                JOIN problem_samples.numbered_candidates c ON c.problem_id = d.problem_id
-                  AND c.paradigm = 'milp' AND c.outcome = 'passed'
-                WHERE p.source = 'generated' AND p.split = 'train' AND p.family = ?
-                  AND NOT EXISTS (
-                      SELECT 1 FROM problem_samples.numbered_candidates x
-                      WHERE x.problem_id = d.problem_id AND x.paradigm = 'cp'
-                  )
-                QUALIFY row_number() OVER (PARTITION BY d.problem_id ORDER BY (c.based_on IS NOT NULL) DESC, c.attempt) = 1
-                ORDER BY hash(d.problem_id)
-                """,
-                [fam],
-            ).fetchall()
-            c_only = con.execute(
-                """
-                SELECT d.problem_id, d.text, p.family, p.objective, p.constraints, d.true_optimum,
-                       c.candidate_id, c.code,
-                       coalesce((SELECT max(x.attempt) + 1 FROM problem_samples.numbered_candidates x
-                                 WHERE x.problem_id = d.problem_id AND x.paradigm = 'milp'), 0)
-                FROM problem_samples.numbered_descriptions d
-                JOIN problem_frameworks.problems p USING (problem_id)
-                JOIN problem_samples.numbered_candidates c ON c.problem_id = d.problem_id
-                  AND c.paradigm = 'cp' AND c.outcome = 'passed'
-                WHERE p.source = 'generated' AND p.split = 'train' AND p.family = ?
-                  AND NOT EXISTS (
-                      SELECT 1 FROM problem_samples.numbered_candidates x
-                      WHERE x.problem_id = d.problem_id AND x.paradigm = 'milp'
-                  )
-                QUALIFY row_number() OVER (PARTITION BY d.problem_id ORDER BY (c.based_on IS NOT NULL) DESC, c.attempt) = 1
-                ORDER BY hash(d.problem_id)
-                """,
-                [fam],
-            ).fetchall()
+            m_only = _unpaired_train_problems(con, fam, "milp", "cp")
+            c_only = _unpaired_train_problems(con, fam, "cp", "milp")
             take_m = min(planned, max(0, len(m_only) - min_unique))
             take_c = min(planned - take_m, max(0, len(c_only) - min_unique))
             logger.info(
@@ -716,15 +739,13 @@ def formulate_pair_counterparts(
             )
             for src_par, dst_par, subset in (("milp", "cp", m_only[:take_m]), ("cp", "milp", c_only[:take_c])):
                 for pid, text, family, objective, constraints, opt, src_cid, src_code, next_attempt in subset:
-                    key = f"{dst_par}:{pid}"
-                    based_on[key] = src_cid
-                    target_by_key[key] = dst_par
-                    labelled[key] = (
+                    source_of[pid] = (dst_par, src_cid)
+                    labelled[f"{dst_par}:{pid}"] = (
                         dst_par,
                         src_par,
                         pid,
                         text,
-                        Spec(objective, tuple(json.loads(constraints))),
+                        stored_spec(objective, constraints),
                         family,
                         Result(OPTIMAL, opt, None),
                         src_code,
@@ -734,30 +755,8 @@ def formulate_pair_counterparts(
         logger.info("Total counterpart jobs scheduled: %d", len(labelled))
         for candidates in run_jobs(formulate_pair_counterpart, labelled, workers):
             final = candidates[-1]
-            dst_par = target_by_key.get(f"cp:{final.problem_id}") or target_by_key[f"milp:{final.problem_id}"]
-            key = f"{dst_par}:{final.problem_id}"
-            con.executemany(
-                "INSERT INTO problem_samples.numbered_candidates (candidate_id, problem_id, paradigm, attempt, model,"
-                " code, outcome, failure_reason, tokens_in, tokens_out, cost_usd, based_on)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    [
-                        f"{dst_par}/{c.problem_id}-numbers-a{c.attempt}",
-                        c.problem_id,
-                        dst_par,
-                        c.attempt,
-                        c.model,
-                        c.code,
-                        c.outcome,
-                        c.reason,
-                        c.tokens_in,
-                        c.tokens_out,
-                        c.cost_usd,
-                        based_on[key],
-                    ]
-                    for c in candidates
-                ],
-            )
+            dst_par, based_on = source_of[final.problem_id]
+            _write_numbered(con, dst_par, candidates, based_on)
             counts[final.outcome] = counts.get(final.outcome, 0) + 1
             logger.info("%s (%s): %s %s", final.problem_id, dst_par, final.outcome, (final.reason or "")[:160])
     return counts

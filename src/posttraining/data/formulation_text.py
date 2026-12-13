@@ -8,13 +8,13 @@ import json
 import logging
 from pathlib import Path
 
-from src.data.formulate.response_format import FORMULATION_HEADINGS, extract_code
+from src.data.formulate.response_format import FORMULATION_HEADINGS
 from src.data.llm.llm import Reply
 from src.data.llm.llm_job_pool import run_jobs
 from src.data.problem_samples.sample_store import ensure_problem_samples
 from src.data.store import connect
 from src.data.story.describe import MODEL, PROVIDER, accepted_reply
-from src.posttraining.data.final_set import NumberedPick, Pick, final_picks, numbered_picks
+from src.posttraining.data.final_set import NumberedPick, Pick, final_picks, numbered_picks, outside_parts
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +150,13 @@ def write_pending_reasoning(
         jobs: dict[str, tuple[str, str, str, str, str]] = {}
         for p in picks:
             if (p.problem_id, p.paradigm) not in have:
-                jobs[f"{p.problem_id}:{p.paradigm}"] = (p.problem_id, p.paradigm, p.candidate_id, p.description, p.code)
+                jobs[f"{p.problem_id}:{p.paradigm}"] = (
+                    p.problem_id,
+                    p.paradigm,
+                    p.candidate_id,
+                    p.description,
+                    p.code,
+                )
         for path in outside_paths:
             for line in path.read_text(encoding="utf-8").splitlines():
                 if not line.strip():
@@ -160,12 +166,7 @@ def write_pending_reasoning(
                 par = str(raw.get("paradigm", "milp")).lower()
                 if (pid, par) in have or f"{pid}:{par}" in jobs:
                     continue
-                if "prompt" in raw and len(raw["prompt"]) >= 3:
-                    desc = str(raw.get("description") or raw["prompt"][1]["content"].partition("\n\nRequested paradigm:")[0]).strip()
-                    code = extract_code(raw["prompt"][2]["content"], par)
-                else:
-                    desc = str(raw.get("description", "")).strip()
-                    code = raw.get("code")
+                desc, code, _ = outside_parts(raw, par)
                 if desc and code:
                     jobs[f"{pid}:{par}"] = (pid, par, str(raw.get("sample_id", f"{par}/{pid}")), desc, code)
         logger.info("%d rows need a CoT reasoning trace", len(jobs))
@@ -176,7 +177,16 @@ def write_pending_reasoning(
             pid, par, cid, reply = result
             con.execute(
                 "INSERT OR REPLACE INTO problem_samples.reasoning_traces VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                [pid, par, cid, f"{PROVIDER}/{MODEL}", reply.text.strip(), reply.tokens_in, reply.tokens_out, reply.cost_usd],
+                [
+                    pid,
+                    par,
+                    cid,
+                    f"{PROVIDER}/{MODEL}",
+                    reply.text.strip(),
+                    reply.tokens_in,
+                    reply.tokens_out,
+                    reply.cost_usd,
+                ],
             )
             written += 1
     return written, len(jobs) - written

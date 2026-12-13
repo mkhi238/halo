@@ -7,7 +7,8 @@ import json
 import duckdb
 
 from src.data.generate_problem_framework.family_catalog import FAMILIES
-from src.data.generate_problem_framework.problem_types import Instance, Problem, Result
+from src.data.generate_problem_framework.problem_types import Instance, Problem, Result, Spec
+from src.data.store import transaction
 
 SCHEMA = "problem_frameworks"
 EVAL_PERCENT = 10
@@ -58,6 +59,11 @@ def ensure_problem_frameworks(con: duckdb.DuckDBPyConnection) -> None:
         con.execute(f"ALTER TABLE {SCHEMA}.instances ALTER true_optimum TYPE DOUBLE")
 
 
+def stored_spec(objective: str, constraints: str) -> Spec:
+    """The Spec of a problems row, from its objective and its JSON constraints column."""
+    return Spec(objective, tuple(json.loads(constraints)))
+
+
 def _instance_rows(problem_id: str, tag: str, instances: tuple[Instance, ...]) -> list[list]:
     return [
         [
@@ -74,8 +80,7 @@ def _instance_rows(problem_id: str, tag: str, instances: tuple[Instance, ...]) -
 
 def write_problem(con: duckdb.DuckDBPyConnection, problem_id: str, problem: Problem) -> None:
     """Insert one generated problem and its instances in one transaction."""
-    con.begin()
-    try:
+    with transaction(con):
         con.execute(
             f"INSERT INTO {SCHEMA}.problems (problem_id, family_id, family, objective, constraints, source)"
             " VALUES (?, ?, ?, ?, ?, 'generated')",
@@ -91,18 +96,13 @@ def write_problem(con: duckdb.DuckDBPyConnection, problem_id: str, problem: Prob
             f"INSERT INTO {SCHEMA}.instances VALUES (?, ?, ?, ?, ?, ?)",
             _instance_rows(problem_id, "i", problem.instances),
         )
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
 
 
 def write_rule_instances(
     con: duckdb.DuckDBPyConnection, problem_id: str, picked: tuple[Instance, ...], caught: int, caught_by_stored: int
 ) -> None:
     """Insert a problem's rule-testing instances and its coverage counts in one transaction."""
-    con.begin()
-    try:
+    with transaction(con):
         if picked:
             con.executemany(
                 f"INSERT INTO {SCHEMA}.rule_instances VALUES (?, ?, ?, ?, ?, ?)",
@@ -112,10 +112,6 @@ def write_rule_instances(
             f"INSERT INTO {SCHEMA}.rule_coverage VALUES (?, ?, ?, ?)",
             [problem_id, len(picked), caught, caught_by_stored],
         )
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
 
 
 def _read_instances(con: duckdb.DuckDBPyConnection, table: str, problem_id: str) -> tuple[Instance, ...]:

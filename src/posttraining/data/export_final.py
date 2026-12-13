@@ -11,16 +11,15 @@ import json
 import logging
 import math
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import duckdb
 
 from src.data.formulate.response_format import (
-    ANSWER_PATTERN,
     QUESTION_ARGUMENT,
     SFT_SYSTEM_PROMPT,
-    extract_code,
     format_answer,
     milp_code_flaw,
     numbers_in_text_flaw,
@@ -28,27 +27,29 @@ from src.data.formulate.response_format import (
     unround,
     without_solution,
 )
-from src.data.formulate.score_candidate import PASSED, run_candidate, score_candidate
+from src.data.formulate.score_candidate import run_candidate
 from src.data.generate_problem_framework.problem_types import Instance, Result
 from src.data.paradigms.solver_status import OPTIMAL
-from src.data.problem_frameworks.problem_store import split_for
 from src.data.store import database_path, open_read_only, write_export
 from src.eval.benchmark_overlap import DescriptionIndex, benchmark_index
 from src.eval.score_benchmarks import matches_answer
-from src.posttraining.data.export_sft import build_export, data_in_code_row
-from src.posttraining.data.final_set import NumberedPick, Pick, final_picks, final_split, numbered_picks, stable_order
+from src.posttraining.data.export_sft import answer_failure, build_export, data_in_code_row
+from src.posttraining.data.final_set import (
+    NumberedPick,
+    Pick,
+    final_descriptions,
+    final_picks,
+    final_split,
+    numbered_picks,
+    outside_parts,
+    stable_order,
+)
 from src.posttraining.data.formulation_text import text_flaws
 
 logger = logging.getLogger(__name__)
 
 SFT_FILES = {"train": "train_sft.jsonl", "val": "eval_sft.jsonl", "test": "test_sft.jsonl"}
 CASE_FILES = {"heldout": "heldout.jsonl", "grpo": "grpo.jsonl"}
-REQUEST_MARKER = "\n\nRequested paradigm:"
-
-
-def _strip_request_footer(user_text: str) -> str:
-    head, _, _ = user_text.partition(REQUEST_MARKER)
-    return head.strip()
 
 
 def _clean_native_code(code: str, paradigm: str) -> tuple[str | None, str | None]:
@@ -104,7 +105,10 @@ def build_native_row(
     if flaw is not None or cleaned is None:
         return flaw or "invalid code"
     user_text = numbers_in_text_request(pick.paradigm, pick.description.strip())
-    assistant_msg: dict[str, str] = {"role": "assistant", "content": f"{text.strip()}\n\n{format_answer(pick.paradigm, cleaned)}"}
+    assistant_msg: dict[str, str] = {
+        "role": "assistant",
+        "content": f"{text.strip()}\n\n{format_answer(pick.paradigm, cleaned)}",
+    }
     if reasoning:
         assistant_msg["reasoning_content"] = reasoning.strip()
     row = {
@@ -141,18 +145,7 @@ def _normalize_outside_row(raw: dict) -> tuple[dict, str, str, float] | str:
         return "outside row has non-numeric true_optimum"
     if not math.isfinite(true_optimum):
         return "outside row has non-finite true_optimum"
-
-    if "prompt" in raw and len(raw["prompt"]) >= 3:
-        user_raw = raw["prompt"][1]["content"]
-        description = str(raw.get("description") or _strip_request_footer(user_raw)).strip()
-        assistant = raw["prompt"][2]["content"]
-        code = extract_code(assistant, paradigm)
-        match = ANSWER_PATTERN.search(assistant)
-        markdown = assistant[: match.start()].strip() if match is not None else ""
-    else:
-        description = str(raw.get("description", "")).strip()
-        markdown = str(raw.get("formulation_text", "")).strip()
-        code = raw.get("code")
+    description, code, markdown = outside_parts(raw, paradigm)
     if not description:
         return "outside row has empty description"
     if code is None:
@@ -209,16 +202,56 @@ def _grade_outside(item: tuple[dict, str, str, float]) -> str | None:
 def _unseen_description_index(con: duckdb.DuckDBPyConnection) -> DescriptionIndex:
     """Index of all non-train (val/test/eval/grpo) generated descriptions to block outside cross-split leakage."""
     unseen = DescriptionIndex()
-    for table in ("descriptions", "numbered_descriptions"):
-        for problem_id, recorded, text in con.execute(
-            f"SELECT p.problem_id, p.split, d.text FROM problem_frameworks.problems p"
-            f" JOIN problem_samples.{table} d USING (problem_id) WHERE p.source = 'generated'"
-        ).fetchall():
-            split = recorded or split_for(problem_id)
-            resolved = final_split(problem_id) if split == "train" else split
-            if resolved != "train":
+    descriptions, splits = final_descriptions(con, numbered=True)
+    for problem_id, texts in descriptions.items():
+        if splits[problem_id] != "train":
+            for text in texts:
                 unseen.add(text, problem_id)
     return unseen
+
+
+def _pick_failure(item: tuple[dict, str, tuple[Instance, ...], Pick | NumberedPick]) -> str | None:
+    _, answer, asked, pick = item
+    return answer_failure(pick.family, pick.spec, asked, answer)
+
+
+def _keep_passing(
+    items: list,
+    grade: Callable[[tuple], str | None],
+    workers: int,
+    rows: dict[str, list[dict]],
+    dropped: Counter,
+    prefix: str = "",
+) -> None:
+    """Grade the built rows on `workers` threads; add each passing row to its final split, count why the rest failed."""
+    with ThreadPoolExecutor(workers) as pool:
+        for (row, *_), failure in zip(items, pool.map(grade, items), strict=True):
+            if failure is None:
+                rows[final_split(row["problem_id"])].append(row)
+            else:
+                dropped[f"{prefix}{failure[:80]}"] += 1
+
+
+def _count_rows(rows: dict[str, list[dict]], audit: dict, by_source: bool) -> None:
+    """Sort each SFT split by a stable hash and add its counts to the audit."""
+    for name, split_rows in rows.items():
+        split_rows.sort(key=lambda row: stable_order(row["sample_id"]))
+        audit[f"{name}_rows_by_family_and_paradigm"] = dict(
+            sorted(Counter(f"{row['family']} {row['paradigm']}" for row in split_rows).items())
+        )
+        if by_source:
+            audit[f"{name}_rows_by_source"] = dict(sorted(Counter(row["source"] for row in split_rows).items()))
+        audit[f"{name}_rows"] = len(split_rows)
+
+
+def _add_case_files(con: duckdb.DuckDBPyConnection, rows: dict[str, list[dict]], audit: dict) -> None:
+    """Add the held-out and GRPO case rows of export_sft, asked with the SFT system prompt."""
+    cases, _ = build_export(con)
+    for name in CASE_FILES:
+        for row in cases[name]:
+            row["prompt"][0]["content"] = SFT_SYSTEM_PROMPT
+        rows[name] = cases[name]
+        audit[f"{name}_rows"] = len(cases[name])
 
 
 def build_final(con: duckdb.DuckDBPyConnection, workers: int) -> tuple[dict[str, list[dict]], dict]:
@@ -241,25 +274,9 @@ def build_final(con: duckdb.DuckDBPyConnection, workers: int) -> tuple[dict[str,
             dropped[item] += 1
         else:
             built.append(item)
-
-    def grade(item: tuple[dict, str, tuple[Instance, ...], Pick]) -> str | None:
-        _, answer, asked, pick = item
-        verdict = score_candidate(pick.family, pick.spec, asked, answer, check_solution=False)
-        return None if verdict.outcome == PASSED else f"{verdict.outcome}: {verdict.reason}"
-
     rows: dict[str, list[dict]] = {name: [] for name in SFT_FILES}
-    with ThreadPoolExecutor(workers) as pool:
-        for (row, *_), failure in zip(built, pool.map(grade, built), strict=True):
-            if failure is None:
-                rows[final_split(row["problem_id"])].append(row)
-            else:
-                dropped[failure[:80]] += 1
-    for name, split_rows in rows.items():
-        split_rows.sort(key=lambda row: stable_order(row["sample_id"]))
-        audit[f"{name}_rows_by_family_and_paradigm"] = dict(
-            sorted(Counter(f"{row['family']} {row['paradigm']}" for row in split_rows).items())
-        )
-        audit[f"{name}_rows"] = len(split_rows)
+    _keep_passing(built, _pick_failure, workers, rows, dropped)
+    _count_rows(rows, audit, by_source=False)
     audit["dropped"] = dict(dropped)
     chosen = {(p.problem_id, p.paradigm) for p in picks}
     used = {p.problem_id for p in picks}
@@ -273,12 +290,7 @@ def build_final(con: duckdb.DuckDBPyConnection, workers: int) -> tuple[dict[str,
             if (problem_id, paradigm) not in chosen
         )
     )
-    cases, _ = build_export(con)
-    for name in CASE_FILES:
-        for row in cases[name]:
-            row["prompt"][0]["content"] = SFT_SYSTEM_PROMPT
-        rows[name] = cases[name]
-        audit[f"{name}_rows"] = len(cases[name])
+    _add_case_files(con, rows, audit)
     return rows, audit
 
 
@@ -333,19 +345,8 @@ def build_final_native(
             dropped[item] += 1
         else:
             built_synth.append(item)
-
-    def grade_synth(item: tuple[dict, str, tuple[Instance, ...], NumberedPick]) -> str | None:
-        _, answer, asked, pick = item
-        verdict = score_candidate(pick.family, pick.spec, asked, answer, check_solution=False)
-        return None if verdict.outcome == PASSED else f"{verdict.outcome}: {verdict.reason}"
-
     rows: dict[str, list[dict]] = {name: [] for name in SFT_FILES}
-    with ThreadPoolExecutor(workers) as pool:
-        for (row, *_), failure in zip(built_synth, pool.map(grade_synth, built_synth), strict=True):
-            if failure is None:
-                rows[final_split(row["problem_id"])].append(row)
-            else:
-                dropped[failure[:80]] += 1
+    _keep_passing(built_synth, _pick_failure, workers, rows, dropped)
 
     outside_bench_overlap = Counter()
     outside_jaccard_overlap = Counter()
@@ -393,12 +394,7 @@ def build_final_native(
                 outside_cross_split += 1
                 continue
             filtered_outside.append(item)
-        with ThreadPoolExecutor(workers) as pool:
-            for (row, *_), failure in zip(filtered_outside, pool.map(_grade_outside, filtered_outside), strict=True):
-                if failure is None:
-                    rows[final_split(row["problem_id"])].append(row)
-                else:
-                    dropped[f"outside: {failure[:80]}"] += 1
+        _keep_passing(filtered_outside, _grade_outside, workers, rows, dropped, prefix="outside: ")
 
     audit["mode"] = "native"
     audit["cp_cap"] = cp_cap
@@ -408,21 +404,9 @@ def build_final_native(
     audit["excluded_outside_benchmark_overlap_by_table"] = dict(outside_bench_overlap)
     audit["excluded_outside_jaccard_overlap_by_table"] = dict(outside_jaccard_overlap)
     audit["excluded_outside_cross_split_overlap_problems"] = outside_cross_split
-    for name, split_rows in rows.items():
-        split_rows.sort(key=lambda row: stable_order(row["sample_id"]))
-        audit[f"{name}_rows_by_family_and_paradigm"] = dict(
-            sorted(Counter(f"{row['family']} {row['paradigm']}" for row in split_rows).items())
-        )
-        audit[f"{name}_rows_by_source"] = dict(sorted(Counter(row["source"] for row in split_rows).items()))
-        audit[f"{name}_rows"] = len(split_rows)
+    _count_rows(rows, audit, by_source=True)
     audit["dropped"] = dict(dropped)
-
-    cases, _ = build_export(con)
-    for name in CASE_FILES:
-        for row in cases[name]:
-            row["prompt"][0]["content"] = SFT_SYSTEM_PROMPT
-        rows[name] = cases[name]
-        audit[f"{name}_rows"] = len(cases[name])
+    _add_case_files(con, rows, audit)
     return rows, audit
 
 
@@ -467,7 +451,9 @@ def main() -> None:
     parser.add_argument("--outside-jsonl", type=Path, action="append", default=[])
     parser.add_argument("--cp-cap", type=int, help="cap synthetic CP picks in native mode")
     parser.add_argument("--pair-target", type=int, default=0, help="paired MILP+CP problems per integer family")
-    parser.add_argument("--with-reasoning", action="store_true", help="attach CoT reasoning_content to assistant turns")
+    parser.add_argument(
+        "--with-reasoning", action="store_true", help="attach CoT reasoning_content to assistant turns"
+    )
     parser.add_argument("--max-outside-jaccard", type=float, default=0.45, help="drop outside rows >= word-Jaccard")
     parser.add_argument("--skip-missing-text", action="store_true", help="skip native rows lacking formulation_texts")
     parser.add_argument("--workers", type=int, default=6, help="threads re-running the answers")

@@ -1,7 +1,5 @@
 """Translate OptMATH-Train problems in their native wording from gurobipy into verified scipy.optimize.milp SFT rows."""
 
-from __future__ import annotations
-
 import argparse
 import json
 import logging

@@ -1,4 +1,5 @@
-"""A problem's framework (objective and constraints), a solver result, a solved instance and a whole problem."""
+"""A problem's framework (objective and constraints) and the data it keeps active, a solver result, a solved instance
+and a whole problem."""
 
 import math
 from dataclasses import dataclass
@@ -17,6 +18,11 @@ def same_objective(a: float | None, b: float | None) -> bool:
 class Spec:
     objective: str
     constraints: tuple[str, ...]
+
+
+def active(data: dict, spec: Spec, key: str) -> list:
+    """The instance's data for a constraint, or nothing when the spec leaves the constraint out."""
+    return data[key] if key in spec.constraints else []
 
 
 @dataclass(frozen=True)

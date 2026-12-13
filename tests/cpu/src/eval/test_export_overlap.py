@@ -1,6 +1,7 @@
 import duckdb
 
-from src.eval.export_overlap import ContainmentIndex, audit_split, load_benchmark_tables
+from src.eval.benchmark_overlap import DescriptionIndex
+from src.eval.export_overlap import audit_split, load_benchmark_tables
 
 BENCHMARK = (
     "A regional hospital must assign five nurses to the weekend shifts across its three wards. Every ward needs "
@@ -22,7 +23,7 @@ def _row(sample_id, question):
 
 
 def _index():
-    index = ContainmentIndex()
+    index = DescriptionIndex()
     index.add(BENCHMARK, "bench-001")
     index.add(UNRELATED, "bench-002")
     return index
@@ -55,6 +56,6 @@ def test_every_eval_table_row_is_indexed():
     con.execute("CREATE TABLE eval.b (problem_id VARCHAR, description VARCHAR)")
     con.execute("INSERT INTO eval.a VALUES ('a-1', ?)", [BENCHMARK])
     con.execute("INSERT INTO eval.b VALUES ('b-1', ?)", [UNRELATED])
-    index = ContainmentIndex()
+    index = DescriptionIndex()
     assert load_benchmark_tables(index, con) == 2
-    assert index.matcher.find(UNRELATED) == {"b-1"}
+    assert index.find(UNRELATED) == {"b-1"}

@@ -7,7 +7,6 @@ import numpy as np
 from ortools.sat.python import cp_model
 
 from src.data.generate_numbers import aircraft_landing as aircraft_landing_numbers
-from src.data.generate_numbers import assignment as assignment_numbers
 from src.data.generate_numbers import bin_packing as bin_packing_numbers
 from src.data.generate_numbers import cutting_stock as cutting_stock_numbers
 from src.data.generate_numbers import diet as diet_numbers
@@ -20,7 +19,7 @@ from src.data.generate_numbers import production_planning as production_planning
 from src.data.generate_numbers import set_cover as set_cover_numbers
 from src.data.generate_numbers import transportation as transportation_numbers
 from src.data.generate_numbers.choice_constraints import active_shared
-from src.data.generate_problem_framework.problem_types import Result, Spec
+from src.data.generate_problem_framework.problem_types import Result, Spec, active
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
 
 TIME_LIMIT_SECONDS = 10.0
@@ -43,6 +42,23 @@ def add_cp_constraints(
     if "budget" in shared:
         weight = shared["budget"]["weight"]
         model.Add(sum(weight[i] * choice(i) for i in range(len(weight))) <= shared["budget"]["limit"])
+
+
+def _solve(
+    family: str, model: cp_model.CpModel, invalid_is_infeasible: bool = False, linearization_level: int | None = None
+) -> cp_model.CpSolver | None:
+    """The solver after an optimal solve, or None when the model is infeasible; raises TimeoutError on any other end."""
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
+    solver.parameters.num_workers = 1
+    if linearization_level is not None:
+        solver.parameters.linearization_level = linearization_level
+    status = solver.Solve(model)
+    if status == cp_model.INFEASIBLE or (invalid_is_infeasible and status == cp_model.MODEL_INVALID):
+        return None
+    if status != cp_model.OPTIMAL:
+        raise TimeoutError(f"{family} CP ended with status {solver.StatusName(status)}")
+    return solver
 
 
 def solve_assignment(data: dict, spec: Spec) -> Result:
@@ -87,21 +103,16 @@ def solve_assignment(data: dict, spec: Spec) -> Result:
             model.Add(sum(chosen[a]) <= data["max_tasks"][a])
         if "min_tasks" in spec.constraints:
             model.Add(sum(chosen[a]) >= data["min_tasks"][a])
-    for i, j in assignment_numbers.active(data, spec, "conflicts"):
+    for i, j in active(data, spec, "conflicts"):
         model.Add(agent[i] != agent[j])
-    for i, j in assignment_numbers.active(data, spec, "together"):
+    for i, j in active(data, spec, "together"):
         model.Add(agent[i] == agent[j])
-    for a, t in assignment_numbers.active(data, spec, "forbidden"):
+    for a, t in active(data, spec, "forbidden"):
         model.Add(agent[t] != a)
     add_cp_constraints(model, active_shared(data, spec.constraints), lambda i: chosen[i // n_tasks][i % n_tasks])
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("assignment", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"assignment CP ended with status {solver.StatusName(status)}")
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), {"assign": [int(solver.Value(v)) for v in agent]})
 
 
@@ -134,7 +145,7 @@ def solve_production_planning(data: dict, spec: Spec) -> Result:
             model.Add(stock[p][t] == before + make[p][t] - sell[p][t])
     for t in range(n_periods):
         model.Add(sum(make[p][t] for p in range(n_products)) <= data["capacity"][t])
-        for p, q in production_planning_numbers.active(data, spec, "exclusive"):
+        for p, q in active(data, spec, "exclusive"):
             model.AddBoolOr([setup[p][t].Not(), setup[q][t].Not()])
         if "max_setups" in spec.constraints:
             model.Add(sum(setup[p][t] for p in range(n_products)) <= data["max_setups"])
@@ -165,14 +176,9 @@ def solve_production_planning(data: dict, spec: Spec) -> Result:
         peak = model.NewIntVar(0, sum(initial) + n_products * sum(data["capacity"]), "peak")
         model.AddMaxEquality(peak, totals)
         model.Minimize(peak)
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("production_planning", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"production_planning CP ended with status {solver.StatusName(status)}")
     solution = {"produce": [[int(solver.Value(v)) for v in row] for row in make]}
     if selling:
         solution["sell"] = [[int(solver.Value(v)) for v in row] for row in sell]
@@ -211,14 +217,9 @@ def solve_knapsack(data: dict, spec: Spec) -> Result:
     if "min_value" in spec.constraints:
         model.Add(total_value >= data["min_value"])
     add_cp_constraints(model, active_shared(data, spec.constraints), lambda i: take[i])
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("knapsack", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"knapsack CP ended with status {solver.StatusName(status)}")
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), {"take": [int(solver.Value(v)) for v in take]})
 
 
@@ -262,14 +263,9 @@ def solve_set_cover(data: dict, spec: Spec) -> Result:
         for e in range(n_elements):
             model.Add(coverage[e] <= data["coverage_cap"][e])
     add_cp_constraints(model, active_shared(data, spec.constraints), lambda i: chosen[i])
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("set_cover", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"set_cover CP ended with status {solver.StatusName(status)}")
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), {"chosen": [int(solver.Value(v)) for v in chosen]})
 
 
@@ -314,14 +310,9 @@ def solve_job_shop(data: dict, spec: Spec) -> Result:
         peak = model.NewIntVar(-max(due), horizon, "peak")
         model.AddMaxEquality(peak, [completion[j] - due[j] for j in range(n_jobs)])
         model.Minimize(peak)
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status in (cp_model.INFEASIBLE, cp_model.MODEL_INVALID):
+    solver = _solve("job_shop", model, invalid_is_infeasible=True)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"job_shop CP ended with status {solver.StatusName(status)}")
     solution = {"start": [[int(solver.Value(s)) for s in row] for row in start]}
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
@@ -362,14 +353,9 @@ def solve_bin_packing(data: dict, spec: Spec) -> Result:
     else:
         model.Maximize(sum(data["value"][i] * x[i][b] for i in range(n_items) for b in range(n_bins)))
     add_cp_constraints(model, active_shared(data, spec.constraints), lambda b: used[b])
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("bin_packing", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"bin_packing CP ended with status {solver.StatusName(status)}")
     placed = [next((b for b in range(n_bins) if solver.Value(x[i][b])), -1) for i in range(n_items)]
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), {"bin": placed})
 
@@ -393,16 +379,16 @@ def solve_graph_coloring(data: dict, spec: Spec) -> Result:
             model.Add(colored[v] == 1)
     for u, v in data["edges"]:
         model.Add(color[u] != color[v]).OnlyEnforceIf([colored[u], colored[v]])
-    for v, c in graph_coloring_numbers.active(data, spec, "precolored"):
+    for v, c in active(data, spec, "precolored"):
         model.Add(color[v] == c)
-    for v, c in graph_coloring_numbers.active(data, spec, "forbidden"):
+    for v, c in active(data, spec, "forbidden"):
         model.Add(color[v] != c)
     sizes = [sum(chosen[v][c] for v in range(n_vertices)) for c in range(n_colors)]
-    for c, cap in enumerate(graph_coloring_numbers.active(data, spec, "color_capacity")):
+    for c, cap in enumerate(active(data, spec, "color_capacity")):
         model.Add(sizes[c] <= cap)
-    for u, v in graph_coloring_numbers.active(data, spec, "same_color"):
+    for u, v in active(data, spec, "same_color"):
         model.Add(color[u] == color[v])
-    for index, (u, v, gap) in enumerate(graph_coloring_numbers.active(data, spec, "separation")):
+    for index, (u, v, gap) in enumerate(active(data, spec, "separation")):
         distance = model.NewIntVar(0, n_colors + 1, f"distance_{index}")
         model.AddAbsEquality(distance, color[u] - color[v])
         model.Add(distance >= gap).OnlyEnforceIf([colored[u], colored[v]])
@@ -422,14 +408,9 @@ def solve_graph_coloring(data: dict, spec: Spec) -> Result:
         model.Maximize(sum(data["weight"][v] * colored[v] for v in range(n_vertices)))
     shared = active_shared(data, spec.constraints)
     add_cp_constraints(model, shared, lambda i: chosen[i % n_vertices][i // n_vertices])
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("graph_coloring", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"graph_coloring CP ended with status {solver.StatusName(status)}")
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), {"color": [int(solver.Value(v)) for v in color]})
 
 
@@ -474,14 +455,9 @@ def solve_transportation(data: dict, spec: Spec) -> Result:
         for s, c in routes:
             model.Add(peak >= data["cost"][s][c]).OnlyEnforceIf(use[s][c])
         model.Minimize(peak)
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("transportation", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"transportation CP ended with status {solver.StatusName(status)}")
     solution = {"ship": [[int(solver.Value(v)) for v in row] for row in ship]}
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
@@ -529,19 +505,14 @@ def solve_facility_location(data: dict, spec: Spec) -> Result:
     if "max_distance" in spec.constraints:
         for c in range(n_customers):
             model.Add(gap[c] <= data["max_distance"])
-    for s, c in facility_location_numbers.active(data, spec, "forbidden"):
+    for s, c in active(data, spec, "forbidden"):
         model.Add(site[c] != s)
-    for s in facility_location_numbers.active(data, spec, "must_open"):
+    for s in active(data, spec, "must_open"):
         model.Add(opened[s] == 1)
     add_cp_constraints(model, active_shared(data, spec.constraints), lambda i: opened[i])
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("facility_location", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"facility_location CP ended with status {solver.StatusName(status)}")
     solution = {"open": [int(solver.Value(v)) for v in opened], "assign": [int(solver.Value(v)) for v in site]}
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
@@ -572,14 +543,9 @@ def solve_tsp(data: dict, spec: Spec) -> Result:
         for (i, j), literal in arc.items():
             model.Add(longest >= cost[i][j]).OnlyEnforceIf(literal)
         model.Minimize(longest)
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("tsp", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"tsp CP ended with status {solver.StatusName(status)}")
     tour = sorted(range(n), key=lambda c: solver.Value(position[c]))
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), {"tour": tour})
 
@@ -608,16 +574,10 @@ def solve_network_flow(data: dict, spec: Spec) -> Result:
             model.Add(sum(flow[j][i] for j in range(n)) <= data["node_capacity"][i])
     if "max_arcs" in spec.constraints:
         model.Add(sum(v for row in used for v in row) <= data["max_arcs"])
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
     # The default LP relaxation cannot bound max flow with min shipments; level 2 proves it in milliseconds.
-    solver.parameters.linearization_level = 2
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("network_flow", model, linearization_level=2)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"network_flow CP ended with status {solver.StatusName(status)}")
     solution = {"flow": [[int(solver.Value(v)) for v in row] for row in flow]}
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
@@ -653,14 +613,9 @@ def solve_diet(data: dict, spec: Spec) -> Result:
         model.Maximize(totals[0])
     else:
         model.Minimize(spent if spec.objective == "min_cost" else sum(servings))
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("diet", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"diet CP ended with status {solver.StatusName(status)}")
     solution = {"servings": [int(solver.Value(v)) for v in servings]}
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
@@ -708,14 +663,9 @@ def solve_aircraft_landing(data: dict, spec: Spec) -> Result:
             model.Add(early[p] >= target[p] - times[p])
             model.Add(tardy[p] >= times[p] - target[p])
         model.Minimize(sum(data["early_penalty"][p] * early[p] + data["late_penalty"][p] * tardy[p] for p in range(n)))
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("aircraft_landing", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"aircraft_landing CP ended with status {solver.StatusName(status)}")
     solution = {"landing": [int(solver.Value(t)) for t in times]}
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
@@ -752,14 +702,9 @@ def solve_facility_dispersion(data: dict, spec: Spec) -> Result:
             model.AddImplication(flag, open_[a])
             model.AddImplication(flag, open_[b])
         model.Maximize(sum(distance[a][b] * flag for (a, b), flag in both.items()))
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("facility_dispersion", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"facility_dispersion CP ended with status {solver.StatusName(status)}")
     solution = {"selected": [s for s in range(n) if solver.Value(open_[s])]}
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
@@ -809,14 +754,9 @@ def solve_flow_shop(data: dict, spec: Spec) -> Result:
         for j in range(n):
             model.Add(tardy[j] >= completion[j] - data["due"][j])
         model.Minimize(sum(tardy))
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("flow_shop", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"flow_shop CP ended with status {solver.StatusName(status)}")
     solution = {"start": [[int(solver.Value(v)) for v in row] for row in start]}
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
@@ -858,14 +798,9 @@ def solve_unit_commitment(data: dict, spec: Spec) -> Result:
                 for u, t in itertools.product(units, periods)
             )
         )
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("unit_commitment", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"unit_commitment CP ended with status {solver.StatusName(status)}")
     solution = {"output": [[int(solver.Value(v)) for v in row] for row in output]}
     return Result(OPTIMAL, int(round(solver.ObjectiveValue())), solution)
 
@@ -905,14 +840,9 @@ def solve_cutting_stock(data: dict, spec: Spec) -> Result:
         "min_waste": data["stock_length"],
     }
     model.Minimize(sum(weight[spec.objective][r[0]] * used[r] for r in rolls))
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = TIME_LIMIT_SECONDS
-    solver.parameters.num_workers = 1
-    status = solver.Solve(model)
-    if status == cp_model.INFEASIBLE:
+    solver = _solve("cutting_stock", model)
+    if solver is None:
         return Result(INFEASIBLE, None, None)
-    if status != cp_model.OPTIMAL:
-        raise TimeoutError(f"cutting_stock CP ended with status {solver.StatusName(status)}")
     chosen = [{"stock": r[0], "cuts": [int(solver.Value(v)) for v in cut[r]]} for r in rolls if solver.Value(used[r])]
     objective = int(round(solver.ObjectiveValue()))
     if spec.objective == "min_waste":

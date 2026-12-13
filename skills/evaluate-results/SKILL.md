@@ -1,7 +1,7 @@
 ---
 name: evaluate-results
 model: sonnet
-description: Evaluate benchmark results imported into the evals schema - pass rate per paradigm, run, model and benchmark, and the commonest failure reasons. Use when the user types /evaluate-results or asks how a model scored on MILP or CP benchmarks. Not the unit tests (that is /tests) and not the data generator (that is /evaluate-data-generator).
+description: Evaluate benchmark results imported into the evals schema - pass rate per paradigm, run, model and benchmark, and the commonest failure reasons. Use when the user types /evaluate-results or asks how a model scored on MILP or CP benchmarks. Not the unit tests (that is /tests).
 ---
 
 # /evaluate-results
@@ -9,8 +9,7 @@ description: Evaluate benchmark results imported into the evals schema - pass ra
 Read only; changes nothing. From the repo root:
 
 ```bash
-uv run -q --no-project --python 3.12 --with duckdb --with pyyaml --with numpy --with scipy --with ortools --with python-sat --with httpx \
-  python -m src.data.maintenance.evaluate_results
+~/formulation-env/bin/python -m src.data.maintenance.evaluate_results
 ```
 
 `--db PATH` picks another database (default `$FORMULATION_DATA_ROOT/formulation.duckdb`). Results get there through `python -m src.eval.results`.

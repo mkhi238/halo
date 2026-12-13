@@ -1,7 +1,7 @@
 import duckdb
 import pytest
 
-from src.data.store import connect, data_root, open_read_only
+from src.data.store import connect, data_root, open_read_only, transaction
 
 
 def test_data_root_reads_the_environment(tmp_path, monkeypatch):
@@ -28,6 +28,18 @@ def test_open_read_only_reads_a_snapshot_and_leaves_the_database_unchanged(tmp_p
         snapshot.execute("INSERT INTO t VALUES (2)")
     with duckdb.connect(str(path), read_only=True) as reader:
         assert reader.execute("SELECT count(*) FROM t").fetchone()[0] == 1
+
+
+def test_a_transaction_keeps_every_write_or_none():
+    con = duckdb.connect()
+    con.execute("CREATE TABLE t (x INTEGER PRIMARY KEY)")
+    with transaction(con):
+        con.execute("INSERT INTO t VALUES (1)")
+        con.execute("INSERT INTO t VALUES (2)")
+    with pytest.raises(duckdb.ConstraintException), transaction(con):
+        con.execute("INSERT INTO t VALUES (3)")
+        con.execute("INSERT INTO t VALUES (1)")
+    assert con.execute("SELECT x FROM t ORDER BY x").fetchall() == [(1,), (2,)]
 
 
 if __name__ == "__main__":

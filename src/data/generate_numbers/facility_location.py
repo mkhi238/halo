@@ -16,10 +16,6 @@ NEAREST_RATE = 0.7
 P_OBJECTIVES = ("p_median", "p_center")
 
 
-def active(data: dict, spec: Spec, key: str) -> list:
-    return data[key] if key in spec.constraints else []
-
-
 def needs_demand(spec: Spec) -> bool:
     return spec.objective != "p_center" or "capacity" in spec.constraints
 

@@ -1,4 +1,4 @@
-"""The project's data root, its DuckDB database and the atomic writing of export folders."""
+"""The project's data root, its DuckDB database, its transactions and the atomic writing of export folders."""
 
 import json
 import logging
@@ -31,6 +31,18 @@ def connect() -> duckdb.DuckDBPyConnection:
     path = database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     return duckdb.connect(str(path))
+
+
+@contextmanager
+def transaction(con: duckdb.DuckDBPyConnection):
+    """Run the block's writes as one transaction, rolled back when it raises."""
+    con.begin()
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
 
 
 def _file_version(path: Path) -> tuple[int, int, int, int] | None:

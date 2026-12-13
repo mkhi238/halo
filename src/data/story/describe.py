@@ -19,7 +19,7 @@ from src.data.generate_problem_framework.problem_types import Instance, Result, 
 from src.data.llm.llm import OPENROUTER_TEACHER, Reply, chat
 from src.data.llm.llm_job_pool import run_jobs
 from src.data.paradigms.solver_status import OPTIMAL
-from src.data.problem_frameworks.problem_store import ensure_problem_frameworks
+from src.data.problem_frameworks.problem_store import ensure_problem_frameworks, stored_spec
 from src.data.problem_samples.sample_store import ensure_problem_samples
 from src.data.store import connect
 
@@ -73,12 +73,19 @@ def problem_brief(family: FamilyInfo, spec: Spec, data_keys: list[str]) -> tuple
     return rules, fields
 
 
+def bullet_list(lines: list[str]) -> str:
+    return "\n".join(f"- {line}" for line in lines)
+
+
+def _setting_and_style(rng: np.random.Generator, family: FamilyInfo) -> tuple[str, str]:
+    setting = family.settings[int(rng.integers(0, len(family.settings)))]
+    return setting, STYLES[int(rng.integers(0, len(STYLES)))]
+
+
 def build_messages(
     setting: str, style: str, rules: list[str], fields: list[str], has_shared: bool
 ) -> list[dict[str, str]]:
     """The story request; the choice-index requirement appears only for a problem whose data has `shared`."""
-    rule_lines = "\n".join(f"- {r}" for r in rules)
-    field_lines = "\n".join(f"- {f}" for f in fields)
     shared_requirement = (
         "- Every index stored in `shared` is a choice index as defined in the rules, never a plain item, task or "
         "product number; say so explicitly and give the choice-index definition with its formulas.\n"
@@ -87,8 +94,8 @@ def build_messages(
     )
     user = (
         f"Write this problem as {style}, set in this scenario: {setting}.\n\n"
-        f"Rules of the problem (state every one exactly; add none, drop none, keep min/max as given):\n{rule_lines}\n\n"
-        f"Data fields (the numbers arrive later in a dictionary `data`):\n{field_lines}\n\n"
+        f"Rules of the problem (state every one exactly; add none, drop none, keep min/max as given):\n{bullet_list(rules)}\n\n"
+        f"Data fields (the numbers arrive later in a dictionary `data`):\n{bullet_list(fields)}\n\n"
         "Requirements:\n"
         "- Explain each rule in the scenario's own terms, but keep its exact meaning.\n"
         "- Refer to every data field by its exact key, written in backticks like `cost[a][t]`, and say what it holds.\n"
@@ -140,8 +147,7 @@ def describe_problem(
     rng: np.random.Generator, family: FamilyInfo, problem_id: str, spec: Spec, data_keys: list[str], variant: int
 ) -> Description | None:
     """One description of a problem, or None when every attempt fails to name every data key."""
-    setting = family.settings[int(rng.integers(0, len(family.settings)))]
-    style = STYLES[int(rng.integers(0, len(STYLES)))]
+    setting, style = _setting_and_style(rng, family)
     rules, fields = problem_brief(family, spec, data_keys)
     reply = accepted_reply(
         f"{problem_id} variant {variant}",
@@ -219,12 +225,10 @@ def missing_numbers(text: str, data: dict) -> list[float]:
 
 
 def build_numbers_messages(setting: str, style: str, rules: list[str], fields: list[str], data: dict) -> list[dict]:
-    rule_lines = "\n".join(f"- {r}" for r in rules)
-    field_lines = "\n".join(f"- {f}" for f in fields)
     user = (
         f"Write this problem as {style}, set in this scenario: {setting}.\n\n"
-        f"Rules of the problem (state every one exactly; add none, drop none, keep min/max as given):\n{rule_lines}\n\n"
-        f"What each data key means:\n{field_lines}\n\n"
+        f"Rules of the problem (state every one exactly; add none, drop none, keep min/max as given):\n{bullet_list(rules)}\n\n"
+        f"What each data key means:\n{bullet_list(fields)}\n\n"
         f"The numbers of this problem:\n{json.dumps(data)}\n\n"
         "Requirements:\n"
         "- State every number above in the text, written exactly as given (40 stays 40, 0.35 stays 0.35); use a "
@@ -271,8 +275,7 @@ def describe_with_numbers(
     if instance is None:
         logger.warning("%s: no optimal instance; skipped", problem_id)
         return None
-    setting = family.settings[int(rng.integers(0, len(family.settings)))]
-    style = STYLES[int(rng.integers(0, len(STYLES)))]
+    setting, style = _setting_and_style(rng, family)
     rules, fields, plain = numbers_brief(family, spec, instance.data)
     stated_rules = _stated(choice_rules(family, spec, instance.data))
     reply = accepted_reply(
@@ -332,7 +335,7 @@ def describe_numbered_pending(
                 rng,
                 FAMILIES[family_name],
                 problem_id,
-                Spec(objective, tuple(json.loads(constraints))),
+                stored_spec(objective, constraints),
                 [Instance(json.loads(d), Result(status, optimum, None)) for d, status, optimum in rows],
             )
             for rng, (problem_id, family_name, objective, constraints, rows) in zip(rngs, pending, strict=True)
@@ -402,7 +405,7 @@ def describe_pending(variants: int, limit: int, workers: int, seed: int, familie
         ensure_problem_samples(con)
         jobs = []
         for problem_id, family_name, objective, constraints, data, have in _pending(con, variants, limit, families):
-            spec = Spec(objective, tuple(json.loads(constraints)))
+            spec = stored_spec(objective, constraints)
             keys = sorted(json.loads(data))
             jobs += [(problem_id, FAMILIES[family_name], spec, keys, v) for v in range(variants) if v not in have]
         rngs = np.random.default_rng(seed).spawn(len(jobs))

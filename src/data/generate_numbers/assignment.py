@@ -10,10 +10,6 @@ from src.data.generate_problem_framework.problem_types import Spec
 BREAKABLE = ("capacity", "max_tasks", "min_tasks", "forbidden")
 
 
-def active(data: dict, spec: Spec, key: str) -> list:
-    return data[key] if key in spec.constraints else []
-
-
 def pairs_of(rng: np.random.Generator, candidates: list[tuple[int, int]], count: int) -> list[list[int]]:
     if not candidates:
         return []

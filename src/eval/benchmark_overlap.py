@@ -64,6 +64,12 @@ class DescriptionIndex:
                 matches.add(source)
         return matches
 
+    def largest_containment(self, text: str) -> tuple[float, str | None]:
+        """The largest share of one indexed row's n-grams found in `text`, and that row's source."""
+        hits = Counter(row_id for gram in ngrams(description_words(text)) for row_id in self.postings.get(gram, ()))
+        shares = ((n / self.sizes[row_id][1], self.sizes[row_id][0]) for row_id, n in hits.items())
+        return max(shares, default=(0.0, None))
+
 
 def benchmark_index(con: duckdb.DuckDBPyConnection) -> tuple[DescriptionIndex, dict[str, int]]:
     expected = {name: source["rows"] for name, source in load_sources("eval").items()}

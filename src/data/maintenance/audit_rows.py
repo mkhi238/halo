@@ -16,11 +16,11 @@ import duckdb
 
 from src.data.formulate.response_format import numbers_in_text_flaw
 from src.data.generate_problem_framework.family_catalog import FAMILIES
-from src.data.generate_problem_framework.problem_types import Spec
 from src.data.llm.llm import chat
 from src.data.llm.llm_job_pool import run_jobs
+from src.data.problem_frameworks.problem_store import stored_spec
 from src.data.store import database_path, open_read_only
-from src.data.story.describe import problem_brief
+from src.data.story.describe import bullet_list, problem_brief
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +36,6 @@ SYSTEM_PROMPT = (
 
 
 def build_messages(row: dict) -> list[dict]:
-    rule_lines = "\n".join(f"- {r}" for r in row["rules"])
-    field_lines = "\n".join(f"- {f}" for f in row["fields"])
     numbers = (
         f"\nThe numbers of this instance (the statement must state them):\n{json.dumps(row['data'])}\n"
         if row["numbered"]
@@ -50,7 +48,8 @@ def build_messages(row: dict) -> list[dict]:
         else ""
     )
     user = (
-        f"TRUE PROBLEM (rules, objective first):\n{rule_lines}\n\nMeaning of each data key:\n{field_lines}\n{numbers}\n"
+        f"TRUE PROBLEM (rules, objective first):\n{bullet_list(row['rules'])}\n\n"
+        f"Meaning of each data key:\n{bullet_list(row['fields'])}\n{numbers}\n"
         f"STATEMENT shown to the model:\n{row['story']}\n\nFORMULATION written for it:\n```python\n{row['code']}\n```\n\n"
         "Check:\n"
         "1. story: does the statement state every rule of the true problem with the same meaning (direction, bounds, "
@@ -128,7 +127,7 @@ def _rows(con: duckdb.DuckDBPyConnection, numbered: int, generic: int) -> list[d
     rows = []
     for kind, sample, family_name, objective, constraints, data, story, code in picked:
         keys = sorted(json.loads(data))
-        rules, fields = problem_brief(FAMILIES[family_name], Spec(objective, tuple(json.loads(constraints))), keys)
+        rules, fields = problem_brief(FAMILIES[family_name], stored_spec(objective, constraints), keys)
         rows.append(
             {
                 "sample": sample,

@@ -23,10 +23,6 @@ def optional_of(spec: Spec) -> bool:
     return spec.objective == "max_colored_weight"
 
 
-def active(data: dict, spec: Spec, key: str) -> list:
-    return data[key] if key in spec.constraints else []
-
-
 def breakable(spec: Spec) -> tuple[str, ...]:
     return ("precolored",) if optional_of(spec) else OWN_CONSTRAINTS
 

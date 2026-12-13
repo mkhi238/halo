@@ -1,4 +1,7 @@
-"""Load the eval-only benchmarks into the `eval` schema, one table per benchmark."""
+"""Load the eval-only benchmarks into the `eval` schema, one table per benchmark.
+
+Run: python -m src.eval.eval_benchmarks
+"""
 
 import csv
 import hashlib
@@ -9,7 +12,7 @@ from pathlib import Path
 
 import duckdb
 
-from src.data.store import connect
+from src.data.store import connect, transaction
 from src.eval.sources import fetch, load_sources
 
 logger = logging.getLogger(__name__)
@@ -146,15 +149,10 @@ def build_eval_schema(con: duckdb.DuckDBPyConnection) -> dict[str, int]:
     """Fetch, parse and load every eval benchmark in one transaction; returns rows per table."""
     sources = load_sources("eval")
     parsed = {name: parse_benchmark(name, fetch(name, source), source) for name, source in sources.items()}
-    con.begin()
-    try:
+    with transaction(con):
         con.execute("CREATE SCHEMA IF NOT EXISTS eval")
         for name, rows in parsed.items():
             _write_table(con, name, rows)
-    except Exception:
-        con.rollback()
-        raise
-    con.commit()
     return {name: len(rows) for name, rows in parsed.items()}
 
 

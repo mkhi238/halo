@@ -26,7 +26,7 @@ from src.data.generate_problem_framework.family_catalog import FAMILIES
 from src.data.generate_problem_framework.problem_types import Instance, Spec
 from src.data.paradigms import PARADIGMS
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
-from src.data.problem_frameworks.problem_store import SPLITS, assign_splits, get_instances, split_for
+from src.data.problem_frameworks.problem_store import SPLITS, assign_splits, get_instances, split_for, stored_spec
 from src.data.problem_samples.sample_ids import sample_id
 from src.data.store import database_path, open_read_only, write_export
 from src.eval.benchmark_overlap import MIN_JACCARD, NGRAM_SIZE, DescriptionIndex, benchmark_index
@@ -150,6 +150,12 @@ def data_in_code_row(
     return row, answer, (Instance({QUESTION_ARGUMENT: question}, instance.result),)
 
 
+def answer_failure(family: str, spec: Spec, asked: tuple[Instance, ...], answer: str) -> str | None:
+    """None when the answer reproduces each asked instance's status and objective, else its verdict and reason."""
+    verdict = score_candidate(family, spec, asked, answer, check_solution=False)
+    return None if verdict.outcome == PASSED else f"{verdict.outcome}: {verdict.reason}"
+
+
 def data_in_code_rows(
     con: duckdb.DuckDBPyConnection, splits: dict[str, str], excluded: set[str], workers: int
 ) -> tuple[dict[str, list[dict]], Counter]:
@@ -174,12 +180,11 @@ def data_in_code_rows(
         if isinstance(built, str):
             dropped[built] += 1
         else:
-            graded.append((*built, Spec(objective, tuple(json.loads(constraints)))))
+            graded.append((*built, stored_spec(objective, constraints)))
 
     def grade(item: tuple[dict, str, tuple[Instance, ...], Spec]) -> str | None:
         row, answer, asked, spec = item
-        verdict = score_candidate(row["family"], spec, asked, answer, check_solution=False)
-        return None if verdict.outcome == PASSED else f"{verdict.outcome}: {verdict.reason}"
+        return answer_failure(row["family"], spec, asked, answer)
 
     rows: dict[str, list[dict]] = {name: [] for name in ANSWER_FILES.values()}
     with ThreadPoolExecutor(workers) as pool:

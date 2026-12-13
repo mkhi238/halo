@@ -6,6 +6,7 @@ from pathlib import Path
 
 import duckdb
 
+from src.data.maintenance.evaluate_data_generator import markdown_table
 from src.data.store import database_path, open_read_only
 
 logger = logging.getLogger(__name__)
@@ -23,12 +24,6 @@ REASONS_SQL = """
 SELECT coalesce(reason, '(none)'), count(*) FROM evals.{paradigm}
 WHERE result = 'failed' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {limit}
 """
-
-
-def _table(header: tuple[str, ...], rows: list[tuple]) -> str:
-    lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
-    lines += ["| " + " | ".join(str(cell) for cell in row) + " |" for row in rows]
-    return "\n".join(lines)
 
 
 def summary(con: duckdb.DuckDBPyConnection, paradigm: str) -> list[tuple]:
@@ -56,8 +51,10 @@ def report(con: duckdb.DuckDBPyConnection) -> str:
             sections.append(f"## {paradigm}\n\nNo results imported.")
             continue
         header = ("run", "model", "benchmark", "results", "passed", "failed", "unverified", "pass rate")
-        reasons = _table(("reason", "failed results"), failure_reasons(con, paradigm))
-        sections.append(f"## {paradigm}\n\n{_table(header, rows)}\n\n### Commonest failure reasons\n\n{reasons}")
+        reasons = markdown_table(("reason", "failed results"), failure_reasons(con, paradigm))
+        sections.append(
+            f"## {paradigm}\n\n{markdown_table(header, rows)}\n\n### Commonest failure reasons\n\n{reasons}"
+        )
     return "\n\n".join(sections)
 
 

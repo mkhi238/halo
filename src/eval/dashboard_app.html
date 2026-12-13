@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Formulation Eval Dashboard</title>
+<style>
+:root {
+  --bg: #f4f6fa;
+  --surface: #ffffff;
+  --ink: #0f172a;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --header: #0f172a;
+  --accent: #2563eb;
+  --gemma-base: #93c5fd;
+  --gemma-sft: #1d4ed8;
+  --nemo-base: #c4b5fd;
+  --nemo-sft: #6d28d9;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+header {
+  background: var(--header);
+  color: #f8fafc;
+  padding: 14px 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.brand { display: flex; align-items: baseline; gap: 12px; }
+.brand h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.stamp { color: #94a3b8; font-size: 12px; }
+.actions { display: flex; gap: 8px; align-items: center; }
+.btn {
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #f8fafc;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+}
+.btn:hover { background: #334155; }
+.btn-primary { background: var(--accent); border-color: var(--accent); }
+.btn-primary:hover { background: #1d4ed8; }
+nav.tabs {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 0 24px;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+.tab {
+  border: none;
+  background: none;
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.tab:hover { color: var(--ink); }
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+main { max-width: 1320px; margin: 20px auto; padding: 0 20px 40px; }
+.page { display: none; }
+.page.active { display: block; }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 20px;
+  margin-bottom: 18px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.card h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.card h3 { margin: 0 0 10px; font-size: 14px; font-weight: 700; }
+.sub { color: var(--muted); font-size: 12px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 12px; border-bottom: 1px solid var(--border); text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+thead th {
+  background: #f8fafc;
+  color: #334155;
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+tr.summary-row td { background: #f8fafc; font-weight: 700; border-top: 1px solid #cbd5e1; }
+.pill {
+  display: inline-block;
+  min-width: 68px;
+  text-align: center;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #92400e;
+  margin-left: 4px;
+}
+.badge-ok { background: #dcfce7; color: #166534; }
+.badge-run { background: #dbeafe; color: #1e40af; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.pos { color: #15803d; font-weight: 700; }
+.neg { color: #b91c1c; font-weight: 700; }
+.zero { color: var(--muted); }
+.toggle-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 10px; font-size: 12px; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 18px; }
+.scroll-x { overflow-x: auto; }
+.filter-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+select {
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 13px;
+}
+.error-banner {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  display: none;
+}
+.explorer-layout { display: grid; grid-template-columns: 280px 1fr; gap: 18px; align-items: start; }
+@media (max-width: 900px) { .explorer-layout { grid-template-columns: 1fr; } }
+.schema-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 700;
+  margin: 12px 0 4px;
+}
+.schema-title:first-child { margin-top: 0; }
+.tbl-item {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+.tbl-item:hover { background: #f1f5f9; }
+.tbl-item.active { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; font-weight: 600; }
+.tbl-cnt { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+textarea.sql-box {
+  width: 100%;
+  min-height: 110px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+  background: #f8fafc;
+  color: var(--ink);
+}
+.sql-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.btn-light {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: var(--ink);
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.btn-light:hover { background: #f1f5f9; }
+.cell-null { color: #94a3b8; font-style: italic; }
+.cell-clip { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-tbl td, .data-tbl th { text-align: left; font-size: 12px; padding: 6px 10px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Formulation Eval Dashboard</h1>
+    <span class="stamp" id="stamp">Loading...</span>
+  </div>
+  <div class="actions">
+    <button class="btn btn-primary" id="refreshBtn" type="button">Refresh</button>
+    <a class="btn" id="mlflowLink" href="http://127.0.0.1:5000/#/experiments/1" target="_blank" rel="noopener">
+      Open MLflow &nearr;
+    </a>
+  </div>
+</header>
+<nav class="tabs">
+  <button class="tab active" data-page="page1" type="button">1. Accuracy Overview</button>
+  <button class="tab" data-page="page2" type="button">2. Error Breakdown &amp; Rates</button>
+  <button class="tab" data-page="page3" type="button">3. Base vs SFT Diff</button>
+  <button class="tab" data-page="page4" type="button">4. Training &amp; Test Set</button>
+  <button class="tab" data-page="page5" type="button">5. DuckDB Explorer</button>
+</nav>
+<main>
+  <div class="error-banner" id="errorBanner"></div>
+
+  <section id="page1" class="page active">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Accuracy Overview (%)</h2>
+          <div class="sub">Latest active base and SFT runs across public MILP benchmarks and held-out test set</div>
+        </div>
+        <label class="toggle-row">
+          <input type="checkbox" id="toggleOlder" />
+          Show older / superseded runs
+        </label>
+      </div>
+      <div class="scroll-x" id="accTableWrap"></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Accuracy Comparison</h2>
+        <div class="legend" id="barLegend"></div>
+      </div>
+      <div class="scroll-x" id="barChartWrap"></div>
+    </div>
+    <div class="card" id="olderCard" style="display:none;">
+      <div class="card-head">
+        <h2>Older / Superseded Runs (%)</h2>
+        <div class="sub">Historical baselines and prior checkpoints</div>
+      </div>
+      <div class="scroll-x" id="olderTableWrap"></div>
+    </div>
+  </section>
+
+  <section id="page2" class="page">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Error Breakdown &amp; Rates</h2>
+          <div class="sub">
+            Coverage = 1 &minus; format &minus; unverified | Execution = 1 &minus; crash |
+            Precision = passed / executable
+          </div>
+        </div>
+        <div class="filter-bar">
+          <label for="slotFilter">Model:</label>
+          <select id="slotFilter">
+            <option value="all">All 4 Models</option>
+          </select>
+        </div>
+      </div>
+      <div class="scroll-x" id="breakdownWrap"></div>
+    </div>
+  </section>
+
+  <section id="page3" class="page">
+    <div class="grid-2" id="diffGrid"></div>
+  </section>
+
+  <section id="page4" class="page">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Hyperparameters &amp; Reproducibility</h2>
+          <div class="sub">Logged MLflow params and repro.* provenance tags per training run</div>
+        </div>
+        <a class="btn btn-primary" id="mlflowLink2" href="http://127.0.0.1:5000/#/experiments/1"
+           target="_blank" rel="noopener">View in MLflow &nearr;</a>
+      </div>
+      <div class="scroll-x" id="reproTableWrap"></div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>Training Loss</h2>
+          <div class="legend" id="trainLossLegend"></div>
+        </div>
+        <div id="trainLossSvg"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Eval Loss</h2>
+          <div class="legend" id="evalLossLegend"></div>
+        </div>
+        <div id="evalLossSvg"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Held-Out SFT Test Set (MILP vs CP)</h2>
+          <div class="sub">Read live from MLflow experiment formulation-sft</div>
+        </div>
+      </div>
+      <div class="scroll-x" id="testTableWrap"></div>
+    </div>
+    <div class="card" id="familyCard" style="display:none;">
+      <div class="card-head">
+        <h2>Latest SFT Test-Set Pass Rate by Family (%)</h2>
+      </div>
+      <div class="scroll-x" id="familyTableWrap"></div>
+    </div>
+  </section>
+
+  <section id="page5" class="page">
+    <div class="explorer-layout">
+      <div class="card">
+        <div class="card-head">
+          <h2>Schemas &amp; Tables</h2>
+          <button class="btn-light" id="reloadTablesBtn" type="button">Reload</button>
+        </div>
+        <div id="duckdbTablesWrap"><div class="sub">Click tab to load schemas...</div></div>
+      </div>
+      <div>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Read-Only SQL Query (SELECT only)</h2>
+              <div class="sub">Opens DuckDB with read_only=True per request (zero write locks)</div>
+            </div>
+          </div>
+          <textarea id="sqlInput" class="sql-box" spellcheck="false">SELECT run_id, model, benchmark, result, count(*) AS n
+FROM sft.milp
+GROUP BY ALL
+ORDER BY ALL
+LIMIT 50</textarea>
+          <div class="sql-controls">
+            <button class="btn btn-primary" id="runSqlBtn" type="button">Run Query (Ctrl+Enter)</button>
+            <button class="btn-light" id="dlJsonBtn" type="button">Download JSON</button>
+            <button class="btn-light" id="dlCsvBtn" type="button">Download CSV</button>
+            <span class="sub" id="sqlStatus"></span>
+          </div>
+          <div class="error-banner" id="sqlError" style="margin-top:10px;margin-bottom:0;"></div>
+          <div class="scroll-x" id="sqlResultWrap" style="margin-top:12px;"></div>
+        </div>
+        <div class="card" id="previewCard" style="display:none;">
+          <div class="card-head">
+            <div>
+              <h2 id="previewTitle">Table Preview</h2>
+              <div class="sub" id="previewSub"></div>
+            </div>
+            <button class="btn-light" id="usePreviewSqlBtn" type="button">Load SELECT into editor</button>
+          </div>
+          <div class="scroll-x" id="previewWrap"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+const SLOT_COLORS = {
+  gemma_base: "#93c5fd",
+  gemma_sft: "#1d4ed8",
+  nemotron_base: "#c4b5fd",
+  nemotron_sft: "#6d28d9"
+};
+const LINE_COLORS = ["#1d4ed8", "#7c3aed", "#059669", "#d97706", "#dc2626", "#0891b2"];
+let STATE = null;
+
+function esc(str) {
+  return String(str ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+function fmtPct(v) {
+  return v === null || v === undefined ? "&mdash;" : (v * 100).toFixed(1) + "%";
+}
+
+function accPillStyle(v) {
+  if (v === null || v === undefined) return "background:#f1f5f9;color:#94a3b8;";
+  if (v >= 0.80) return "background:#dcfce7;color:#166534;";
+  if (v >= 0.60) return "background:#ecfccb;color:#3f6212;";
+  if (v >= 0.40) return "background:#fef9c3;color:#854d0e;";
+  if (v >= 0.20) return "background:#ffedd5;color:#9a3412;";
+  return "background:#fee2e2;color:#991b1b;";
+}
+
+function renderPage1(data) {
+  const slots = data.primary_slots;
+  let html = "<table><thead><tr><th>Benchmark</th>";
+  for (const s of slots) {
+    const tag = s.superseded_fallback ? '<span class="badge">legacy</span>' : "";
+    const tip = s.run_id ? esc(s.run_id) : "no run";
+    html += `<th title="${tip}">${esc(s.label)}${tag}</th>`;
+  }
+  html += "</tr></thead><tbody>";
+  for (const row of data.benchmark_rows) {
+    const cls = row.is_summary ? ' class="summary-row"' : "";
+    html += `<tr${cls}><td>${esc(row.label)}</td>`;
+    for (const s of slots) {
+      const val = (data.accuracy_matrix[row.key] || {})[s.key];
+      html += `<td><span class="pill" style="${accPillStyle(val)}">${fmtPct(val)}</span></td>`;
+    }
+    html += "</tr>";
+  }
+  html += "</tbody></table>";
+  document.getElementById("accTableWrap").innerHTML = html;
+
+  const leg = slots.map(s =>
+    `<span class="legend-item"><span class="swatch" style="background:${SLOT_COLORS[s.key]}"></span>`
+    + `${esc(s.label)}</span>`
+  ).join("");
+  document.getElementById("barLegend").innerHTML = leg;
+  document.getElementById("barChartWrap").innerHTML = buildBarChartSvg(data);
+
+  const olderCard = document.getElementById("olderCard");
+  const showOlder = document.getElementById("toggleOlder").checked;
+  olderCard.style.display = showOlder ? "block" : "none";
+  if (showOlder) {
+    const cols = ["industryor", "mamo_complex", "optmath_bench", "combined_3_hard", "macro_3_hard",
+      "logior", "mamo_easylp", "nl4opt", "all", "macro_all", "mamo_complexlp"];
+    const labels = {
+      industryor: "IndustryOR", mamo_complex: "Mamo-210", optmath_bench: "OptMATH",
+      combined_3_hard: "Combined (3 Hard)", macro_3_hard: "Macro (3 Hard)",
+      logior: "LogiOR", mamo_easylp: "Mamo-Easy", nl4opt: "NL4Opt",
+      all: "Combined (All)", macro_all: "Macro (All)", mamo_complexlp: "Mamo-197"
+    };
+    if (!data.older_runs.length) {
+      document.getElementById("olderTableWrap").innerHTML = '<div class="sub">No older runs.</div>';
+    } else {
+      let oh = "<table><thead><tr><th>Run</th><th>Stage</th>";
+      for (const c of cols) oh += `<th>${labels[c]}</th>`;
+      oh += "</tr></thead><tbody>";
+      for (const r of data.older_runs) {
+        const badge = r.superseded ? '<span class="badge">superseded</span>' : "";
+        oh += `<tr><td>${esc(r.run_id)}${badge}</td><td>${esc(r.family)} / ${esc(r.stage)}</td>`;
+        for (const c of cols) oh += `<td>${fmtPct(r.rates[c])}</td>`;
+        oh += "</tr>";
+      }
+      oh += "</tbody></table>";
+      document.getElementById("olderTableWrap").innerHTML = oh;
+    }
+  }
+}
+
+function buildBarChartSvg(data) {
+  const rows = data.benchmark_rows;
+  const slots = data.primary_slots;
+  const W = 1080, padL = 190, padR = 30, padT = 16, padB = 34;
+  const groupH = 44, barH = 8, gap = 2;
+  const H = padT + rows.length * groupH + padB;
+  const plotW = W - padL - padR;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block;">`;
+  for (let p = 0; p <= 100; p += 20) {
+    const x = padL + (plotW * p) / 100;
+    svg += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${H - padB}" stroke="#e2e8f0" stroke-width="1"/>`;
+    svg += `<text x="${x}" y="${H - 12}" text-anchor="middle" fill="#64748b" font-size="11">${p}%</text>`;
+  }
+  rows.forEach((row, idx) => {
+    const y0 = padT + idx * groupH;
+    const fw = row.is_summary ? "700" : "500";
+    svg += `<text x="${padL - 10}" y="${y0 + 22}" text-anchor="end" fill="#0f172a" `
+      + `font-size="12" font-weight="${fw}">${esc(row.label)}</text>`;
+    slots.forEach((s, si) => {
+      const val = (data.accuracy_matrix[row.key] || {})[s.key];
+      const y = y0 + 4 + si * (barH + gap);
+      if (val === null || val === undefined) return;
+      const bw = Math.max(2, plotW * val);
+      svg += `<rect x="${padL}" y="${y}" width="${bw.toFixed(1)}" height="${barH}" rx="2" `
+        + `fill="${SLOT_COLORS[s.key]}"><title>${esc(row.label)} | ${esc(s.label)}: `
+        + `${(val * 100).toFixed(1)}%</title></rect>`;
+    });
+  });
+  svg += "</svg>";
+  return svg;
+}
+
+function renderPage2(data) {
+  const sel = document.getElementById("slotFilter");
+  const cur = sel.value;
+  if (sel.options.length === 1) {
+    for (const s of data.primary_slots) {
+      const opt = document.createElement("option");
+      opt.value = s.key;
+      opt.textContent = s.label;
+      sel.appendChild(opt);
+    }
+  }
+  const chosen = cur === "all" ? data.primary_slots : data.primary_slots.filter(s => s.key === cur);
+  const skipKeys = new Set(["our_test_set", "macro_3_hard", "macro_all"]);
+  const benchRows = data.benchmark_rows.filter(r => !skipKeys.has(r.key));
+  let html = "<table><thead><tr><th>Model</th><th>Benchmark</th><th>Pass</th><th>Coverage</th>"
+    + "<th>Execution</th><th>Precision (Exec)</th><th>Crash</th><th>False Inf</th>"
+    + "<th>Wrong Obj</th><th>Format Err</th><th>Unverified</th><th>P / F / U</th></tr></thead><tbody>";
+  for (const s of chosen) {
+    const bds = data.breakdowns[s.key] || {};
+    for (const r of benchRows) {
+      const m = bds[r.key];
+      if (!m) continue;
+      const cls = r.is_summary ? ' class="summary-row"' : "";
+      html += `<tr${cls}><td>${esc(s.label)}</td><td>${esc(r.label)}</td>`
+        + `<td><strong>${fmtPct(m.pass_rate)}</strong></td>`
+        + `<td>${fmtPct(m.coverage_rate)}</td>`
+        + `<td>${fmtPct(m.execution_rate)}</td>`
+        + `<td>${fmtPct(m.precision_on_executable)}</td>`
+        + `<td>${fmtPct(m.crash_rate)}</td>`
+        + `<td>${fmtPct(m.false_infeasible_rate)}</td>`
+        + `<td>${fmtPct(m.wrong_objective_rate)}</td>`
+        + `<td>${fmtPct(m.format_error_rate)}</td>`
+        + `<td>${fmtPct(m.unverified_rate)}</td>`
+        + `<td>${m.passed} / ${m.failed} / ${m.unverified}</td></tr>`;
+    }
+  }
+  html += "</tbody></table>";
+  document.getElementById("breakdownWrap").innerHTML = html;
+}
+
+function fmtDelta(d) {
+  if (d > 0) return `<span class="pos">+${d}</span>`;
+  if (d < 0) return `<span class="neg">${d}</span>`;
+  return '<span class="zero">0</span>';
+}
+
+function renderPage3(data) {
+  const panels = [
+    ["gemma", "Gemma Base vs Gemma SFT"],
+    ["nemotron", "Nemotron Base vs Nemotron SFT"]
+  ];
+  let html = "";
+  for (const [fam, title] of panels) {
+    const diff = data.paired_diffs[fam];
+    html += `<div class="card"><div class="card-head"><div><h2>${esc(title)}</h2>`
+      + `<div class="sub">Base: ${esc(diff.base_run_id || "none")} &rarr; `
+      + `SFT: ${esc(diff.sft_run_id || "none")}</div></div></div>`;
+    if (!diff.rows.length) {
+      html += '<div class="sub">No shared graded problems between base and SFT yet.</div></div>';
+      continue;
+    }
+    html += '<div class="scroll-x"><table><thead><tr><th>Benchmark</th><th>N</th>'
+      + '<th>Both Pass</th><th>SFT Gain</th><th>SFT Reg</th><th>Both Fail</th><th>Net &Delta;</th>'
+      + '</tr></thead><tbody>';
+    for (const r of diff.rows) {
+      const badge = r.legacy ? '<span class="badge">legacy</span>' : "";
+      html += `<tr><td>${esc(r.label)}${badge}</td><td>${r.n}</td><td>${r.both_pass}</td>`
+        + `<td class="pos">+${r.sft_gain}</td><td class="neg">-${r.sft_regression}</td>`
+        + `<td>${r.both_fail}</td><td>${fmtDelta(r.net_delta)}</td></tr>`;
+    }
+    for (const agg of [diff.combined_3_hard, diff.total]) {
+      if (!agg) continue;
+      html += `<tr class="summary-row"><td>${esc(agg.label)}</td><td>${agg.n}</td><td>${agg.both_pass}</td>`
+        + `<td class="pos">+${agg.sft_gain}</td><td class="neg">-${agg.sft_regression}</td>`
+        + `<td>${agg.both_fail}</td><td>${fmtDelta(agg.net_delta)}</td></tr>`;
+    }
+    html += "</tbody></table></div></div>";
+  }
+  document.getElementById("diffGrid").innerHTML = html;
+}
+
+function buildLineChartSvg(seriesList, field) {
+  const active = seriesList.filter(s => (s[field] || []).length > 0);
+  if (!active.length) {
+    return { svg: '<div class="sub">No logged points in MLflow yet.</div>', legend: "" };
+  }
+  const W = 560, H = 240, padL = 50, padR = 16, padT = 14, padB = 30;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const s of active) {
+    for (const pt of s[field]) {
+      if (pt.step < minX) minX = pt.step;
+      if (pt.step > maxX) maxX = pt.step;
+      if (pt.value < minY) minY = pt.value;
+      if (pt.value > maxY) maxY = pt.value;
+    }
+  }
+  if (minX === maxX) { minX -= 1; maxX += 1; }
+  if (minY === maxY) { minY -= 0.1; maxY += 0.1; }
+  const sx = x => padL + ((x - minX) / (maxX - minX)) * (W - padL - padR);
+  const sy = y => H - padB - ((y - minY) / (maxY - minY)) * (H - padT - padB);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;">`;
+  for (let i = 0; i <= 4; i++) {
+    const v = minY + (i / 4) * (maxY - minY);
+    const y = sy(v);
+    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0"/>`;
+    svg += `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#64748b" `
+      + `font-size="10">${v.toFixed(2)}</text>`;
+  }
+  svg += `<text x="${padL}" y="${H - 8}" fill="#64748b" font-size="10">step ${minX}</text>`;
+  svg += `<text x="${W - padR}" y="${H - 8}" text-anchor="end" fill="#64748b" font-size="10">step ${maxX}</text>`;
+  let legend = "";
+  active.forEach((s, idx) => {
+    const color = LINE_COLORS[idx % LINE_COLORS.length];
+    const pts = s[field].map(p => `${sx(p.step).toFixed(1)},${sy(p.value).toFixed(1)}`).join(" ");
+    svg += `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts}"/>`;
+    legend += `<span class="legend-item"><span class="swatch" style="background:${color}"></span>`
+      + `${esc(s.run_name)}</span>`;
+  });
+  svg += "</svg>";
+  return { svg, legend };
+}
+
+function renderReproTable(data) {
+  const metas = data.training.run_metadata || [];
+  if (!metas.length) {
+    document.getElementById("reproTableWrap").innerHTML = '<div class="sub">No training runs in MLflow.</div>';
+    return;
+  }
+  let html = "<table><thead><tr><th>Run</th><th>Status</th><th>LR</th><th>Epochs</th>"
+    + "<th>Eff. Batch</th><th>Weight Decay</th><th>Seed</th><th>Max Len</th>"
+    + "<th>Dataset</th><th>HF Job ID</th><th>Git Commit</th><th>Checkpoint</th></tr></thead><tbody>";
+  for (const m of metas) {
+    const p = m.params || {};
+    const r = m.repro || {};
+    const statusCls = m.status === "FINISHED" ? "badge badge-ok" : "badge badge-run";
+    const eff = m.effective_batch_size !== null && m.effective_batch_size !== undefined
+      ? String(m.effective_batch_size) : "&mdash;";
+    const tip = [
+      p.model_name_or_path ? "model=" + p.model_name_or_path : "",
+      r.config ? "config=" + r.config : "",
+      p.lr_scheduler_type ? "sched=" + p.lr_scheduler_type : "",
+      p.warmup_steps ? "warmup=" + p.warmup_steps : "",
+      p.expert_parallel_size ? "ep=" + p.expert_parallel_size : "",
+      p.use_peft ? "peft=" + p.use_peft : ""
+    ].filter(Boolean).join(" | ");
+    const ckpt = r.checkpoint_uri || r.checkpoint || "";
+    const shortCkpt = ckpt.length > 32 ? "..." + ckpt.slice(-29) : ckpt;
+    const commit = r.git_commit ? r.git_commit.slice(0, 8) : "";
+    html += `<tr title="${esc(tip)}"><td><strong>${esc(m.run_name)}</strong></td>`
+      + `<td><span class="${statusCls}">${esc(m.status)}</span></td>`
+      + `<td>${esc(p.learning_rate || "") || "&mdash;"}</td>`
+      + `<td>${esc(p.num_train_epochs || "") || "&mdash;"}</td>`
+      + `<td>${eff}</td>`
+      + `<td>${esc(p.weight_decay || "") || "&mdash;"}</td>`
+      + `<td>${esc(p.seed || "") || "&mdash;"}</td>`
+      + `<td>${esc(p.max_length || "") || "&mdash;"}</td>`
+      + `<td>${esc(r.dataset || "") || "&mdash;"}</td>`
+      + `<td class="mono">${esc(r.hf_job_id || "") || "&mdash;"}</td>`
+      + `<td class="mono" title="${esc(r.git_commit || "")}">${esc(commit) || "&mdash;"}</td>`
+      + `<td class="mono" title="${esc(ckpt)}">${esc(shortCkpt) || "&mdash;"}</td></tr>`;
+  }
+  html += "</tbody></table>";
+  document.getElementById("reproTableWrap").innerHTML = html;
+}
+
+function renderPage4(data) {
+  renderReproTable(data);
+  const curves = data.training.loss_curves || [];
+  const tr = buildLineChartSvg(curves, "train_loss");
+  document.getElementById("trainLossSvg").innerHTML = tr.svg;
+  document.getElementById("trainLossLegend").innerHTML = tr.legend;
+  const ev = buildLineChartSvg(curves, "eval_loss");
+  document.getElementById("evalLossSvg").innerHTML = ev.svg;
+  document.getElementById("evalLossLegend").innerHTML = ev.legend;
+
+  const runs = data.training.test_runs || [];
+  if (!runs.length) {
+    document.getElementById("testTableWrap").innerHTML = '<div class="sub">No test-set runs in MLflow.</div>';
+    document.getElementById("familyCard").style.display = "none";
+    return;
+  }
+  let html = "<table><thead><tr><th>Run</th><th>Step</th><th>Passed</th><th>Strict Pass</th>"
+    + "<th>Pass w/ Values</th><th>MILP Pass</th><th>CP Pass</th><th>Ran</th><th>Tags</th>"
+    + "<th>Mean Tokens</th></tr></thead><tbody>";
+  for (const r of runs) {
+    const cnt = r.num_passed !== null && r.num_rows !== null
+      ? `${Math.round(r.num_passed)} / ${Math.round(r.num_rows)}` : "&mdash;";
+    const toks = r.mean_completion_tokens !== null ? Math.round(r.mean_completion_tokens) : "&mdash;";
+    html += `<tr><td>${esc(r.run_name)}</td><td>${r.step}</td><td>${cnt}</td>`
+      + `<td><strong>${fmtPct(r.passed_rate)}</strong></td>`
+      + `<td>${fmtPct(r.passed_with_values_rate)}</td>`
+      + `<td>${fmtPct(r.milp_pass_rate)}</td>`
+      + `<td>${fmtPct(r.cp_pass_rate)}</td>`
+      + `<td>${fmtPct(r.ran_rate)}</td>`
+      + `<td>${fmtPct(r.has_tags_rate)}</td>`
+      + `<td>${toks}</td></tr>`;
+  }
+  html += "</tbody></table>";
+  document.getElementById("testTableWrap").innerHTML = html;
+
+  const sftSlots = ["gemma_sft", "nemotron_sft"]
+    .map(k => ({ key: k, entry: data.training.test_set_slots[k] }))
+    .filter(x => x.entry && Object.keys(x.entry.families || {}).length);
+  if (!sftSlots.length) {
+    document.getElementById("familyCard").style.display = "none";
+    return;
+  }
+  document.getElementById("familyCard").style.display = "block";
+  const fams = [...new Set(sftSlots.flatMap(x => Object.keys(x.entry.families)))].sort();
+  let fh = "<table><thead><tr><th>Family</th>";
+  for (const x of sftSlots) fh += `<th>${esc(x.entry.run_name)} (step ${x.entry.step})</th>`;
+  fh += "</tr></thead><tbody>";
+  for (const f of fams) {
+    fh += `<tr><td>${esc(f)}</td>`;
+    for (const x of sftSlots) {
+      const v = x.entry.families[f];
+      fh += `<td><span class="pill" style="${accPillStyle(v)}">${fmtPct(v)}</span></td>`;
+    }
+    fh += "</tr>";
+  }
+  fh += "</tbody></table>";
+  document.getElementById("familyTableWrap").innerHTML = fh;
+}
+
+function renderAll(data) {
+  STATE = data;
+  document.getElementById("stamp").textContent = "Updated " + data.generated_at;
+  document.getElementById("mlflowLink").href = data.mlflow_url;
+  document.getElementById("mlflowLink2").href = data.mlflow_url;
+  renderPage1(data);
+  renderPage2(data);
+  renderPage3(data);
+  renderPage4(data);
+}
+
+async function loadData() {
+  const banner = document.getElementById("errorBanner");
+  banner.style.display = "none";
+  try {
+    const res = await fetch("/api/data", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    renderAll(await res.json());
+  } catch (err) {
+    banner.textContent = "Failed to load dashboard data: " + err.message;
+    banner.style.display = "block";
+  }
+}
+
+let DUCKDB_LOADED = false;
+let ACTIVE_TABLE = null;
+
+function renderDataTable(columns, rows) {
+  if (!columns || !columns.length) return '<div class="sub">Query returned no columns.</div>';
+  let html = '<table class="data-tbl"><thead><tr>';
+  for (const c of columns) html += `<th>${esc(c)}</th>`;
+  html += "</tr></thead><tbody>";
+  if (!rows.length) {
+    html += `<tr><td colspan="${columns.length}" class="sub">0 rows</td></tr>`;
+  } else {
+    for (const row of rows) {
+      html += "<tr>";
+      for (const val of row) {
+        if (val === null || val === undefined) {
+          html += '<td class="cell-null">NULL</td>';
+        } else {
+          const text = String(val);
+          html += `<td class="cell-clip" title="${esc(text)}">${esc(text)}</td>`;
+        }
+      }
+      html += "</tr>";
+    }
+  }
+  html += "</tbody></table>";
+  return html;
+}
+
+async function loadDuckdbTables() {
+  const wrap = document.getElementById("duckdbTablesWrap");
+  wrap.innerHTML = '<div class="sub">Loading tables...</div>';
+  try {
+    const res = await fetch("/api/duckdb/tables", { cache: "no-store" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+    DUCKDB_LOADED = true;
+    if (!data.schemas.length) {
+      wrap.innerHTML = '<div class="sub">No tables found.</div>';
+      return;
+    }
+    let html = "";
+    for (const s of data.schemas) {
+      html += `<div class="schema-title">${esc(s.schema)}</div>`;
+      for (const t of s.tables) {
+        const key = `${t.schema}.${t.name}`;
+        const active = ACTIVE_TABLE === key ? " active" : "";
+        html += `<button class="tbl-item${active}" data-schema="${esc(t.schema)}" data-table="${esc(t.name)}" `
+          + `type="button"><span>${esc(t.name)}</span><span class="tbl-cnt">${t.row_count.toLocaleString()}</span>`
+          + "</button>";
+      }
+    }
+    wrap.innerHTML = html;
+    wrap.querySelectorAll(".tbl-item").forEach(btn => {
+      btn.addEventListener("click", () => selectDuckdbTable(btn.dataset.schema, btn.dataset.table));
+    });
+  } catch (err) {
+    wrap.innerHTML = `<div class="sub neg">Error: ${esc(err.message)}</div>`;
+  }
+}
+
+async function selectDuckdbTable(schema, table) {
+  ACTIVE_TABLE = `${schema}.${table}`;
+  document.querySelectorAll(".tbl-item").forEach(b => {
+    b.classList.toggle("active", `${b.dataset.schema}.${b.dataset.table}` === ACTIVE_TABLE);
+  });
+  const card = document.getElementById("previewCard");
+  card.style.display = "block";
+  document.getElementById("previewTitle").textContent = `${schema}.${table}`;
+  document.getElementById("previewSub").textContent = "Loading sample rows...";
+  document.getElementById("previewWrap").innerHTML = "";
+  try {
+    const q = new URLSearchParams({ schema, table, limit: "25" });
+    const res = await fetch("/api/duckdb/preview?" + q.toString(), { cache: "no-store" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+    document.getElementById("previewSub").textContent =
+      `Showing ${data.rows.length} of ${data.total_rows.toLocaleString()} rows (${data.columns.length} columns)`;
+    document.getElementById("previewWrap").innerHTML = renderDataTable(data.columns, data.rows);
+  } catch (err) {
+    document.getElementById("previewSub").textContent = "Error: " + err.message;
+  }
+}
+
+async function runDuckdbQuery() {
+  const sql = document.getElementById("sqlInput").value;
+  const errBox = document.getElementById("sqlError");
+  const status = document.getElementById("sqlStatus");
+  errBox.style.display = "none";
+  status.textContent = "Running...";
+  try {
+    const res = await fetch("/api/duckdb/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sql, limit: 500 })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+    const trunc = data.truncated ? " (truncated at 500)" : "";
+    status.textContent = `${data.row_count} rows in ${data.elapsed_ms} ms${trunc}`;
+    document.getElementById("sqlResultWrap").innerHTML = renderDataTable(data.columns, data.rows);
+  } catch (err) {
+    status.textContent = "";
+    errBox.textContent = err.message;
+    errBox.style.display = "block";
+  }
+}
+
+function downloadDuckdb(format) {
+  const sql = document.getElementById("sqlInput").value;
+  const q = new URLSearchParams({ sql, format, limit: "5000", download: "1" });
+  window.location.href = "/api/duckdb/query?" + q.toString();
+}
+
+document.querySelectorAll(".tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(btn.dataset.page).classList.add("active");
+    if (btn.dataset.page === "page5" && !DUCKDB_LOADED) loadDuckdbTables();
+  });
+});
+document.getElementById("refreshBtn").addEventListener("click", () => {
+  loadData();
+  if (DUCKDB_LOADED) loadDuckdbTables();
+});
+document.getElementById("toggleOlder").addEventListener("change", () => STATE && renderPage1(STATE));
+document.getElementById("slotFilter").addEventListener("change", () => STATE && renderPage2(STATE));
+document.getElementById("reloadTablesBtn").addEventListener("click", loadDuckdbTables);
+document.getElementById("runSqlBtn").addEventListener("click", runDuckdbQuery);
+document.getElementById("dlJsonBtn").addEventListener("click", () => downloadDuckdb("json"));
+document.getElementById("dlCsvBtn").addEventListener("click", () => downloadDuckdb("csv"));
+document.getElementById("usePreviewSqlBtn").addEventListener("click", () => {
+  if (!ACTIVE_TABLE) return;
+  document.getElementById("sqlInput").value = `SELECT * FROM ${ACTIVE_TABLE} LIMIT 50`;
+  runDuckdbQuery();
+});
+document.getElementById("sqlInput").addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    runDuckdbQuery();
+  }
+});
+loadData();
+</script>
+</body>
+</html>

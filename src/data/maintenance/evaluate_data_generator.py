@@ -137,7 +137,8 @@ def spend_by_purpose(con: duckdb.DuckDBPyConnection) -> list[tuple]:
     ).fetchall()
 
 
-def _table(header: tuple[str, ...], rows: list[tuple]) -> str:
+def markdown_table(header: tuple[str, ...], rows: list[tuple]) -> str:
+    """The rows under the header as a markdown table."""
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     lines += ["| " + " | ".join(str(cell) for cell in row) + " |" for row in rows]
     return "\n".join(lines)
@@ -194,10 +195,14 @@ def report(con: duckdb.DuckDBPyConnection) -> str:
         metrics = run_metrics(con, paradigm)
         rows = [_run_row(m) for m in metrics] + [_run_row(_total(metrics))]
         failures = ", ".join(f"{kind} {n}" for kind, n in failure_counts(con, paradigm).items()) or "none"
-        sections.append(f"## {paradigm.upper()}\n\n{_table(header, rows)}\n\nFinal failures by kind: {failures}")
+        sections.append(
+            f"## {paradigm.upper()}\n\n{markdown_table(header, rows)}\n\nFinal failures by kind: {failures}"
+        )
     if "spend" in schemas:
         ledger = [(p, purpose, n, bad, f"${cost:.2f}") for p, purpose, n, bad, cost in spend_by_purpose(con)]
-        sections.append("## Spend ledger\n\n" + _table(("provider", "purpose", "calls", "failed", "cost"), ledger))
+        sections.append(
+            "## Spend ledger\n\n" + markdown_table(("provider", "purpose", "calls", "failed", "cost"), ledger)
+        )
     return "\n\n".join(sections)
 
 

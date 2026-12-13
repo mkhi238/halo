@@ -1,4 +1,8 @@
-"""Export DCP-Bench prompts and grade completions with its official evaluator."""
+"""Export DCP-Bench prompts and grade completions with its official evaluator.
+
+Run: python -m src.eval.dcp_bench export --out <prompts.jsonl>
+     python -m src.eval.dcp_bench score --checkout <dir> --prompts <jsonl> --answers <jsonl> --out <results.jsonl>
+"""
 
 import argparse
 import json

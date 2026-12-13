@@ -1,7 +1,7 @@
 ---
 name: evaluate-database
 model: sonnet
-description: Audit the formulation DuckDB store - row counts per table, orphaned or malformed rows, benchmark table sizes and API-call count. Use when the user types /evaluate-database or asks whether the database is consistent. Not the unit tests (that is /tests) and not the generation yield (that is /evaluate-data-generator).
+description: Audit the formulation DuckDB store - row counts per table, orphaned or malformed rows, benchmark table sizes and API-call count. Use when the user types /evaluate-database or asks whether the database is consistent. Not the unit tests (that is /tests).
 ---
 
 # /evaluate-database
@@ -9,8 +9,7 @@ description: Audit the formulation DuckDB store - row counts per table, orphaned
 Read only; changes nothing. From the repo root:
 
 ```bash
-uv run -q --no-project --python 3.12 --with duckdb --with pyyaml --with numpy --with scipy --with ortools --with python-sat \
-  python -m src.data.maintenance.check_database
+~/formulation-env/bin/python -m src.data.maintenance.check_database
 ```
 
 `--db PATH` picks another database (default `$FORMULATION_DATA_ROOT/formulation.duckdb`). The command prints JSON and exits 1 when any check in `issues` is non-zero.

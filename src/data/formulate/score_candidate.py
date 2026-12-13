@@ -1,7 +1,5 @@
 """Run a candidate `solve(data)` formulation in a separate process on every instance and score it with the checker."""
 
-from __future__ import annotations
-
 import ast
 import json
 import math
@@ -15,14 +13,10 @@ from functools import cache
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryFile
-from typing import TYPE_CHECKING
 
-from src.data.generate_problem_framework.problem_types import same_objective
+from src.data.generate_problem_framework.problem_types import Instance, Spec, same_objective
 from src.data.paradigms.checker import CHECKERS
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
-
-if TYPE_CHECKING:
-    from src.data.generate_problem_framework.problem_types import Instance, Spec
 
 INSTANCE_TIMEOUT_S = 20
 FEEDBACK_DATA_CHARS = 3000

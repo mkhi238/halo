@@ -2,7 +2,6 @@
 mutated into gives a different result on at least one of them, which one instance's optimum alone does not."""
 
 import argparse
-import json
 import logging
 import time
 import zlib
@@ -17,7 +16,12 @@ from src.data.generate_problem_framework.problem_types import Instance, Spec, sa
 from src.data.paradigms.ground_truth import ReferenceDisagreement
 from src.data.paradigms.milp import SOLVERS
 from src.data.paradigms.milp_rows import KINDS, Mutation, mutated, recording_rules
-from src.data.problem_frameworks.problem_store import ensure_problem_frameworks, get_instances, write_rule_instances
+from src.data.problem_frameworks.problem_store import (
+    ensure_problem_frameworks,
+    get_instances,
+    stored_spec,
+    write_rule_instances,
+)
 from src.data.process_jobs import map_surviving_crashes
 from src.data.store import connect, database_path, open_read_only
 
@@ -83,7 +87,7 @@ def pick_instances(
 
 def _pick_for(problem_id: str, family: str, objective: str, constraints: str, known: tuple[Instance, ...]) -> tuple:
     rng = np.random.default_rng(zlib.crc32(problem_id.encode()))
-    return problem_id, *pick_instances(rng, family, Spec(objective, tuple(json.loads(constraints))), known)
+    return problem_id, *pick_instances(rng, family, stored_spec(objective, constraints), known)
 
 
 def _pending(con: duckdb.DuckDBPyConnection, limit: int) -> list[tuple]:

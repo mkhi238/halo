@@ -11,11 +11,24 @@ from src.data.generate_numbers import job_shop as job_shop_numbers
 from src.data.generate_numbers import knapsack as knapsack_numbers
 from src.data.generate_numbers import production_planning as production_planning_numbers
 from src.data.generate_numbers import set_cover as set_cover_numbers
-from src.data.generate_numbers import transportation as transportation_numbers
 from src.data.generate_numbers.choice_constraints import active_shared
-from src.data.generate_problem_framework.problem_types import Spec
+from src.data.generate_problem_framework.problem_types import Spec, active
 
 FEASIBILITY_TOLERANCE = 1e-6
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_int_grid(value: object, rows: int, columns: int) -> bool:
+    """Whether the value is a rows x columns list of lists of nonnegative ints."""
+    return (
+        isinstance(value, list)
+        and len(value) == rows
+        and all(isinstance(row, list) and len(row) == columns for row in value)
+        and all(_is_int(v) and v >= 0 for row in value for v in row)
+    )
 
 
 def holds(shared: dict[str, object], chosen: set[int]) -> bool:
@@ -42,7 +55,7 @@ def check_assignment(data: dict, spec: Spec, solution: dict) -> int | None:
     assign = solution.get("assign") if isinstance(solution, dict) else None
     if not isinstance(assign, list) or len(assign) != n_tasks:
         return None
-    if not all(isinstance(a, int) and not isinstance(a, bool) and 0 <= a < n_agents for a in assign):
+    if not all(_is_int(a) and 0 <= a < n_agents for a in assign):
         return None
     tasks_of = [[t for t in range(n_tasks) if assign[t] == a] for a in range(n_agents)]
     loads = (
@@ -56,11 +69,11 @@ def check_assignment(data: dict, spec: Spec, solution: dict) -> int | None:
         return None
     if "min_tasks" in spec.constraints and any(len(tasks_of[a]) < data["min_tasks"][a] for a in range(n_agents)):
         return None
-    if any(assign[i] == assign[j] for i, j in assignment_numbers.active(data, spec, "conflicts")):
+    if any(assign[i] == assign[j] for i, j in active(data, spec, "conflicts")):
         return None
-    if any(assign[i] != assign[j] for i, j in assignment_numbers.active(data, spec, "together")):
+    if any(assign[i] != assign[j] for i, j in active(data, spec, "together")):
         return None
-    if any(assign[t] == a for a, t in assignment_numbers.active(data, spec, "forbidden")):
+    if any(assign[t] == a for a, t in active(data, spec, "forbidden")):
         return None
     if not holds(active_shared(data, spec.constraints), {assign[t] * n_tasks + t for t in range(n_tasks)}):
         return None
@@ -77,13 +90,11 @@ def check_assignment(data: dict, spec: Spec, solution: dict) -> int | None:
 def check_production_planning(data: dict, spec: Spec, solution: dict) -> int | None:
     n_products, n_periods = data["n_products"], data["n_periods"]
     selling = spec.objective == "max_profit"
-    if not isinstance(solution, dict) or not production_planning_numbers.is_int_grid(
-        solution.get("produce"), n_products, n_periods
-    ):
+    if not isinstance(solution, dict) or not _is_int_grid(solution.get("produce"), n_products, n_periods):
         return None
     produce = solution["produce"]
     if selling:
-        if not production_planning_numbers.is_int_grid(solution.get("sell"), n_products, n_periods):
+        if not _is_int_grid(solution.get("sell"), n_products, n_periods):
             return None
         outflow = solution["sell"]
         if any(outflow[p][t] > data["demand"][p][t] for p in range(n_products) for t in range(n_periods)):
@@ -110,7 +121,7 @@ def check_production_planning(data: dict, spec: Spec, solution: dict) -> int | N
         0 < produce[p][t] < data["min_lot"][p] for p in range(n_products) for t in range(n_periods)
     ):
         return None
-    for p, q in production_planning_numbers.active(data, spec, "exclusive"):
+    for p, q in active(data, spec, "exclusive"):
         if any(produce[p][t] > 0 and produce[q][t] > 0 for t in range(n_periods)):
             return None
     if "max_setups" in spec.constraints and any(
@@ -140,7 +151,7 @@ def check_knapsack(data: dict, spec: Spec, solution: dict) -> int | None:
     take = solution.get("take") if isinstance(solution, dict) else None
     if not isinstance(take, list) or len(take) != n_items:
         return None
-    if not all(isinstance(v, int) and not isinstance(v, bool) and v in (0, 1) for v in take):
+    if not all(_is_int(v) and v in (0, 1) for v in take):
         return None
     taken = {i for i in range(n_items) if take[i]}
     usage = [sum(data["weight"][d][i] for i in taken) for d in range(n_dims)]
@@ -177,7 +188,7 @@ def check_set_cover(data: dict, spec: Spec, solution: dict) -> int | None:
     chosen = solution.get("chosen") if isinstance(solution, dict) else None
     if not isinstance(chosen, list) or len(chosen) != n_sets:
         return None
-    if not all(isinstance(v, int) and not isinstance(v, bool) and v in (0, 1) for v in chosen):
+    if not all(_is_int(v) and v in (0, 1) for v in chosen):
         return None
     picked = {s for s in range(n_sets) if chosen[s]}
     requirement = set_cover_numbers.requirement_of(data, spec)
@@ -217,7 +228,7 @@ def check_job_shop(data: dict, spec: Spec, solution: dict) -> int | None:
         row = start[j]
         if not isinstance(row, list) or len(row) != len(operations[j]):
             return None
-        if not all(isinstance(s, int) and not isinstance(s, bool) and s >= 0 for s in row):
+        if not all(_is_int(s) and s >= 0 for s in row):
             return None
     ops = [(start[j][k], p, m) for j, job in enumerate(operations) for k, (m, p) in enumerate(job)]
     if any(s + p > data["horizon"] for s, p, _ in ops):
@@ -257,7 +268,7 @@ def check_bin_packing(data: dict, spec: Spec, solution: dict) -> int | None:
     if not isinstance(placed, list) or len(placed) != n_items:
         return None
     first = -1 if spec.objective == bin_packing_numbers.OPTIONAL_PACKING else 0
-    if not all(isinstance(b, int) and not isinstance(b, bool) and first <= b < n_bins for b in placed):
+    if not all(_is_int(b) and first <= b < n_bins for b in placed):
         return None
     loads = bin_packing_numbers.loads_of(data, placed)
     if any(load > data["capacity"] for load in loads):
@@ -294,22 +305,22 @@ def check_graph_coloring(data: dict, spec: Spec, solution: dict) -> int | None:
     if not isinstance(color, list) or len(color) != n_vertices:
         return None
     low = graph_coloring_numbers.UNCOLORED if graph_coloring_numbers.optional_of(spec) else 0
-    if not all(isinstance(c, int) and not isinstance(c, bool) and low <= c < n_colors for c in color):
+    if not all(_is_int(c) and low <= c < n_colors for c in color):
         return None
     if any(color[u] != graph_coloring_numbers.UNCOLORED and color[u] == color[v] for u, v in data["edges"]):
         return None
-    if any(color[v] != c for v, c in graph_coloring_numbers.active(data, spec, "precolored")):
+    if any(color[v] != c for v, c in active(data, spec, "precolored")):
         return None
-    if any(color[v] == c for v, c in graph_coloring_numbers.active(data, spec, "forbidden")):
+    if any(color[v] == c for v, c in active(data, spec, "forbidden")):
         return None
     sizes = [color.count(c) for c in range(n_colors)]
-    if any(sizes[c] > cap for c, cap in enumerate(graph_coloring_numbers.active(data, spec, "color_capacity"))):
+    if any(sizes[c] > cap for c, cap in enumerate(active(data, spec, "color_capacity"))):
         return None
-    if any(color[u] != color[v] for u, v in graph_coloring_numbers.active(data, spec, "same_color")):
+    if any(color[u] != color[v] for u, v in active(data, spec, "same_color")):
         return None
     if any(
         graph_coloring_numbers.UNCOLORED not in (color[u], color[v]) and abs(color[u] - color[v]) < gap
-        for u, v, gap in graph_coloring_numbers.active(data, spec, "separation")
+        for u, v, gap in active(data, spec, "separation")
     ):
         return None
     chosen = {color[v] * n_vertices + v for v in range(n_vertices) if color[v] != graph_coloring_numbers.UNCOLORED}
@@ -326,9 +337,7 @@ def check_graph_coloring(data: dict, spec: Spec, solution: dict) -> int | None:
 
 def check_transportation(data: dict, spec: Spec, solution: dict) -> int | None:
     n_suppliers, n_customers = data["n_suppliers"], data["n_customers"]
-    if not isinstance(solution, dict) or not transportation_numbers.is_int_grid(
-        solution.get("ship"), n_suppliers, n_customers
-    ):
+    if not isinstance(solution, dict) or not _is_int_grid(solution.get("ship"), n_suppliers, n_customers):
         return None
     ship = solution["ship"]
     routes = list(itertools.product(range(n_suppliers), range(n_customers)))
@@ -350,7 +359,7 @@ def check_transportation(data: dict, spec: Spec, solution: dict) -> int | None:
         sum(ship[s][c] > 0 for s in range(n_suppliers)) > data["max_sources"][c] for c in range(n_customers)
     ):
         return None
-    if any(ship[s][c] > 0 for s, c in transportation_numbers.active(data, spec, "forbidden")):
+    if any(ship[s][c] > 0 for s, c in active(data, spec, "forbidden")):
         return None
     if "min_usage" in spec.constraints and any(sent[s] < data["min_usage"][s] for s in range(n_suppliers)):
         return None
@@ -376,9 +385,9 @@ def check_facility_location(data: dict, spec: Spec, solution: dict) -> int | Non
         return None
     if not isinstance(assign, list) or len(assign) != n_customers:
         return None
-    if not all(isinstance(v, int) and not isinstance(v, bool) and v in (0, 1) for v in opened):
+    if not all(_is_int(v) and v in (0, 1) for v in opened):
         return None
-    if not all(isinstance(s, int) and not isinstance(s, bool) and 0 <= s < n_sites and opened[s] for s in assign):
+    if not all(_is_int(s) and 0 <= s < n_sites and opened[s] for s in assign):
         return None
     picked = {s for s in range(n_sites) if opened[s]}
     gap = [distance[assign[c]][c] for c in range(n_customers)]
@@ -398,9 +407,9 @@ def check_facility_location(data: dict, spec: Spec, solution: dict) -> int | Non
         return None
     if "max_distance" in spec.constraints and max(gap) > data["max_distance"]:
         return None
-    if any(assign[c] == s for s, c in facility_location_numbers.active(data, spec, "forbidden")):
+    if any(assign[c] == s for s, c in active(data, spec, "forbidden")):
         return None
-    if not set(facility_location_numbers.active(data, spec, "must_open")) <= picked:
+    if not set(active(data, spec, "must_open")) <= picked:
         return None
     if not holds(active_shared(data, spec.constraints), picked):
         return None
@@ -521,7 +530,7 @@ def check_bulk_shipping(data: dict, spec: Spec, solution: dict) -> float | None:
 def check_tsp(data: dict, spec: Spec, solution: dict) -> int | None:
     n = data["n_cities"]
     tour = solution.get("tour") if isinstance(solution, dict) else None
-    if not isinstance(tour, list) or not all(isinstance(c, int) and not isinstance(c, bool) for c in tour):
+    if not isinstance(tour, list) or not all(_is_int(c) for c in tour):
         return None
     if sorted(tour) != list(range(n)) or tour[0] != 0:
         return None
@@ -546,7 +555,7 @@ def check_network_flow(data: dict, spec: Spec, solution: dict) -> int | None:
         or not all(isinstance(row, list) and len(row) == n for row in flow)
     ):
         return None
-    if not all(isinstance(v, int) and not isinstance(v, bool) for row in flow for v in row):
+    if not all(_is_int(v) for row in flow for v in row):
         return None
     if any(not 0 <= flow[i][j] <= capacity[i][j] for i in range(n) for j in range(n)):
         return None
@@ -574,7 +583,7 @@ def check_diet(data: dict, spec: Spec, solution: dict) -> int | None:
     servings = solution.get("servings") if isinstance(solution, dict) else None
     if not isinstance(servings, list) or len(servings) != n:
         return None
-    if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in servings):
+    if not all(_is_int(v) and v >= 0 for v in servings):
         return None
     totals = [sum(content[f][k] * servings[f] for f in range(n)) for k in range(m)]
     if any(totals[k] < data["requirement"][k] for k in range(m)):
@@ -600,7 +609,7 @@ def check_aircraft_landing(data: dict, spec: Spec, solution: dict) -> int | None
     times = solution.get("landing") if isinstance(solution, dict) else None
     if not isinstance(times, list) or len(times) != n:
         return None
-    if not all(isinstance(t, int) and not isinstance(t, bool) for t in times):
+    if not all(_is_int(t) for t in times):
         return None
     if any(not data["earliest"][p] <= times[p] <= data["latest"][p] for p in range(n)):
         return None
@@ -632,7 +641,7 @@ def check_aircraft_landing(data: dict, spec: Spec, solution: dict) -> int | None
 def check_facility_dispersion(data: dict, spec: Spec, solution: dict) -> int | None:
     n, distance = data["n_sites"], data["distance"]
     selected = solution.get("selected") if isinstance(solution, dict) else None
-    if not isinstance(selected, list) or not all(isinstance(s, int) and not isinstance(s, bool) for s in selected):
+    if not isinstance(selected, list) or not all(_is_int(s) for s in selected):
         return None
     if len(set(selected)) != len(selected) or len(selected) != data["p"] or not all(0 <= s < n for s in selected):
         return None
@@ -660,7 +669,7 @@ def check_flow_shop(data: dict, spec: Spec, solution: dict) -> int | None:
     start = solution.get("start") if isinstance(solution, dict) else None
     if not isinstance(start, list) or len(start) != n or not all(isinstance(r, list) and len(r) == m for r in start):
         return None
-    if not all(isinstance(t, int) and not isinstance(t, bool) and t >= 0 for row in start for t in row):
+    if not all(_is_int(t) and t >= 0 for row in start for t in row):
         return None
     end = [[start[j][k] + processing[j][k] for k in range(m)] for j in range(n)]
     for j in range(n):
@@ -694,7 +703,7 @@ def check_unit_commitment(data: dict, spec: Spec, solution: dict) -> int | None:
         return None
     if not all(isinstance(row, list) and len(row) == horizon for row in output):
         return None
-    if not all(isinstance(v, int) and not isinstance(v, bool) for row in output for v in row):
+    if not all(_is_int(v) for row in output for v in row):
         return None
     on = [[v > 0 for v in row] for row in output]
     for u in range(n):
@@ -734,11 +743,11 @@ def check_cutting_stock(data: dict, spec: Spec, solution: dict) -> int | None:
         return None
     stocks = [r.get("stock") for r in rolls]
     cuts = [r.get("cuts") for r in rolls]
-    if not all(isinstance(s, int) and not isinstance(s, bool) and 0 <= s < data["n_stocks"] for s in stocks):
+    if not all(_is_int(s) and 0 <= s < data["n_stocks"] for s in stocks):
         return None
     if not all(isinstance(c, list) and len(c) == n for c in cuts):
         return None
-    if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for c in cuts for v in c):
+    if not all(_is_int(v) and v >= 0 for c in cuts for v in c):
         return None
     if any(
         sum(v * length[i] for i, v in enumerate(c)) > data["stock_length"][s]

@@ -5,7 +5,7 @@ import itertools
 import numpy as np
 
 from src.data.generate_numbers.choice_constraints import SHARED_CONSTRAINTS, sample_shared
-from src.data.generate_problem_framework.problem_types import Spec
+from src.data.generate_problem_framework.problem_types import Spec, active
 
 MAX_SOURCES_PLANTED = 3
 
@@ -13,21 +13,8 @@ MAX_SOURCES_PLANTED = 3
 OWN_CONSTRAINTS = ("route_capacity", "min_shipment", "max_sources", "forbidden", "min_usage")
 
 
-def active(data: dict, spec: Spec, key: str) -> list:
-    return data[key] if key in spec.constraints else []
-
-
 def breakable(spec: Spec) -> tuple[str, ...]:
     return ("min_usage",) if spec.objective == "max_profit" else OWN_CONSTRAINTS
-
-
-def is_int_grid(value: object, rows: int, columns: int) -> bool:
-    return (
-        isinstance(value, list)
-        and len(value) == rows
-        and all(isinstance(row, list) and len(row) == columns for row in value)
-        and all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for row in value for v in row)
-    )
 
 
 def split(rng: np.random.Generator, total: int, parts: int) -> list[int]:

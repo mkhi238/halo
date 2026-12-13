@@ -9,6 +9,7 @@ from src.data.problem_frameworks.problem_store import (
     ensure_problem_frameworks,
     get_grading_instances,
     get_instances,
+    stored_spec,
     write_problem,
     write_rule_instances,
 )
@@ -93,3 +94,11 @@ def test_grading_uses_the_stored_then_the_rule_instances_and_refuses_before_they
     assert con.execute("SELECT * FROM problem_frameworks.rule_coverage").fetchall() == [
         ("assignment-s1-00000", 1, 12, 10)
     ]
+
+
+def test_a_stored_problem_reads_back_as_its_spec():
+    con = duckdb.connect()
+    ensure_problem_frameworks(con)
+    write_problem(con, "p1", PROBLEM)
+    row = con.execute("SELECT objective, constraints FROM problem_frameworks.problems").fetchone()
+    assert stored_spec(*row) == PROBLEM.spec

@@ -4,10 +4,9 @@ import itertools
 from collections.abc import Callable
 
 import numpy as np
-from scipy.optimize import Bounds, milp
+from scipy.optimize import Bounds, OptimizeResult, milp
 
 from src.data.generate_numbers import aircraft_landing as aircraft_landing_numbers
-from src.data.generate_numbers import assignment as assignment_numbers
 from src.data.generate_numbers import bin_packing as bin_packing_numbers
 from src.data.generate_numbers import cutting_stock as cutting_stock_numbers
 from src.data.generate_numbers import diet as diet_numbers
@@ -21,7 +20,7 @@ from src.data.generate_numbers import set_cover as set_cover_numbers
 from src.data.generate_numbers import transportation as transportation_numbers
 from src.data.generate_numbers.choice_constraints import active_shared
 from src.data.generate_problem_framework.family_catalog import FAMILIES
-from src.data.generate_problem_framework.problem_types import Result, Spec
+from src.data.generate_problem_framework.problem_types import Result, Spec, active
 from src.data.paradigms.milp_rows import Rows
 from src.data.paradigms.solver_status import INFEASIBLE, OPTIMAL
 
@@ -46,6 +45,24 @@ def add_milp_rows(shared: dict[str, object], var: Callable[[int], int], add: Add
     if "budget" in shared:
         weight = shared["budget"]["weight"]
         add({var(i): weight[i] for i in range(len(weight))}, -np.inf, shared["budget"]["limit"])
+
+
+def _solve(
+    family: str, cost: np.ndarray, rows: Rows, integrality: np.ndarray | None, lower: np.ndarray, upper: np.ndarray
+) -> OptimizeResult | None:
+    """HiGHS's optimal result, or None when the model is infeasible; raises TimeoutError on any other end."""
+    result = milp(
+        cost,
+        constraints=rows.constraint(),
+        integrality=integrality,
+        bounds=Bounds(lower, upper),
+        options={"time_limit": TIME_LIMIT_SECONDS},
+    )
+    if result.status == 2:
+        return None
+    if result.status != 0:
+        raise TimeoutError(f"{family} MILP ended with status {result.status}: {result.message}")
+    return result
 
 
 def solve_assignment(data: dict, spec: Spec) -> Result:
@@ -87,24 +104,16 @@ def solve_assignment(data: dict, spec: Spec) -> Result:
             add({x(a, t): 1 for t in range(n_tasks)}, -np.inf, data["max_tasks"][a])
         if "min_tasks" in spec.constraints:
             add({x(a, t): 1 for t in range(n_tasks)}, data["min_tasks"][a], np.inf)
-        for i, j in assignment_numbers.active(data, spec, "conflicts"):
+        for i, j in active(data, spec, "conflicts"):
             add({x(a, i): 1, x(a, j): 1}, -np.inf, 1)
-        for i, j in assignment_numbers.active(data, spec, "together"):
+        for i, j in active(data, spec, "together"):
             add({x(a, i): 1, x(a, j): -1}, 0, 0)
-    for a, t in assignment_numbers.active(data, spec, "forbidden"):
+    for a, t in active(data, spec, "forbidden"):
         upper[x(a, t)] = 0
     add_milp_rows(active_shared(data, spec.constraints), lambda i: i, add)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(np.zeros(n_vars), upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("assignment", cost, rows, integrality, np.zeros(n_vars), upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"assignment MILP ended with status {result.status}: {result.message}")
     assign = np.rint(result.x[:n_x]).reshape(n_agents, n_tasks).argmax(axis=0)
     objective = -result.fun if spec.objective in FAMILIES["assignment"].maximized else result.fun
     return Result(OPTIMAL, int(round(objective)), {"assign": [int(a) for a in assign]})
@@ -171,7 +180,7 @@ def solve_production_planning(data: dict, spec: Spec) -> Result:
             upper[stock(p, t)] = data["max_inventory"][p]
     for t in range(n_periods):
         add({make(p, t): 1 for p in range(n_products)}, -np.inf, data["capacity"][t])
-        for p, q in production_planning_numbers.active(data, spec, "exclusive"):
+        for p, q in active(data, spec, "exclusive"):
             add({setup(p, t): 1, setup(q, t): 1}, -np.inf, 1)
         if "max_setups" in spec.constraints:
             add({setup(p, t): 1 for p in range(n_products)}, -np.inf, data["max_setups"])
@@ -179,17 +188,9 @@ def solve_production_planning(data: dict, spec: Spec) -> Result:
         for p in range(n_products):
             add({stock(p, n_periods - 1): 1}, data["end_stock"][p], np.inf)
     add_milp_rows(active_shared(data, spec.constraints), lambda i: n_cells + i, add)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(np.zeros(n_vars), upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("production_planning", cost, rows, integrality, np.zeros(n_vars), upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"production_planning MILP ended with status {result.status}: {result.message}")
     values = np.rint(result.x).astype(int)
     solution = {"produce": values[:n_cells].reshape(n_products, n_periods).tolist()}
     if selling:
@@ -237,17 +238,9 @@ def solve_knapsack(data: dict, spec: Spec) -> Result:
     if "min_value" in spec.constraints:
         add({i: data["value"][i] for i in every}, data["min_value"], np.inf)
     add_milp_rows(active_shared(data, spec.constraints), lambda i: i, add)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(lower, upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("knapsack", cost, rows, integrality, lower, upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"knapsack MILP ended with status {result.status}: {result.message}")
     objective = -result.fun if spec.objective in FAMILIES["knapsack"].maximized else result.fun
     return Result(OPTIMAL, int(round(objective)), {"take": [int(v) for v in np.rint(result.x[:n_items])]})
 
@@ -295,17 +288,9 @@ def solve_set_cover(data: dict, spec: Spec) -> Result:
         for e in range(n_elements):
             add(containing(e), -np.inf, data["coverage_cap"][e])
     add_milp_rows(active_shared(data, spec.constraints), lambda i: i, add)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(lower, upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("set_cover", cost, rows, integrality, lower, upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"set_cover MILP ended with status {result.status}: {result.message}")
     objective = -result.fun if spec.objective in FAMILIES["set_cover"].maximized else result.fun
     return Result(OPTIMAL, int(round(objective)), {"chosen": [int(v) for v in np.rint(result.x[:n_sets])]})
 
@@ -372,17 +357,9 @@ def solve_job_shop(data: dict, spec: Spec) -> Result:
             add({aux: 1, i: -1}, p - due, np.inf)
     if np.any(lower > upper):
         return Result(INFEASIBLE, None, None)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(lower, upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("job_shop", cost, rows, integrality, lower, upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"job_shop MILP ended with status {result.status}: {result.message}")
     values = np.rint(result.x[: len(ops)]).astype(int)
     start = [[int(values[index[j, k]]) for k in range(len(job))] for j, job in enumerate(data["operations"])]
     return Result(OPTIMAL, int(round(result.fun + offset)), {"start": start})
@@ -439,17 +416,9 @@ def solve_bin_packing(data: dict, spec: Spec) -> Result:
     for i, b in data["forbidden"] if "forbidden" in spec.constraints else []:
         upper[x(i, b)] = 0
     add_milp_rows(active_shared(data, spec.constraints), lambda b: n_assign + b, add)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(lower, upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("bin_packing", cost, rows, integrality, lower, upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"bin_packing MILP ended with status {result.status}: {result.message}")
     objective = -result.fun if spec.objective in FAMILIES["bin_packing"].maximized else result.fun
     assign = np.rint(result.x[:n_assign]).reshape(n_items, n_bins)
     placed = [int(np.argmax(row)) if row.max() > 0 else -1 for row in assign]
@@ -491,30 +460,22 @@ def solve_graph_coloring(data: dict, spec: Spec) -> Result:
         add({x(v, c): 1 for c in range(n_colors)}, 0 if graph_coloring_numbers.optional_of(spec) else 1, 1)
     for (u, v), c in itertools.product(data["edges"], range(n_colors)):
         add({x(u, c): 1, x(v, c): 1}, -np.inf, 1)
-    for v, c in graph_coloring_numbers.active(data, spec, "precolored"):
+    for v, c in active(data, spec, "precolored"):
         lower[x(v, c)] = 1
-    for v, c in graph_coloring_numbers.active(data, spec, "forbidden"):
+    for v, c in active(data, spec, "forbidden"):
         upper[x(v, c)] = 0
-    for c, cap in enumerate(graph_coloring_numbers.active(data, spec, "color_capacity")):
+    for c, cap in enumerate(active(data, spec, "color_capacity")):
         add({x(v, c): 1 for v in range(n_vertices)}, -np.inf, cap)
-    for (u, v), c in itertools.product(graph_coloring_numbers.active(data, spec, "same_color"), range(n_colors)):
+    for (u, v), c in itertools.product(active(data, spec, "same_color"), range(n_colors)):
         add({x(u, c): 1, x(v, c): -1}, 0, 0)
-    for u, v, gap in graph_coloring_numbers.active(data, spec, "separation"):
+    for u, v, gap in active(data, spec, "separation"):
         for c, d in itertools.product(range(n_colors), repeat=2):
             if abs(c - d) < gap:
                 add({x(u, c): 1, x(v, d): 1}, -np.inf, 1)
     add_milp_rows(active_shared(data, spec.constraints), lambda i: i, add)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(lower, upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("graph_coloring", cost, rows, integrality, lower, upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"graph_coloring MILP ended with status {result.status}: {result.message}")
     picked = np.rint(result.x[:n_x]).reshape(n_colors, n_vertices)
     color = [
         int(picked[:, v].argmax()) if picked[:, v].any() else graph_coloring_numbers.UNCOLORED
@@ -574,17 +535,9 @@ def solve_transportation(data: dict, spec: Spec) -> Result:
         if "max_sources" in spec.constraints:
             add({use(s, c): 1 for s in range(n_suppliers)}, -np.inf, data["max_sources"][c])
     add_milp_rows(active_shared(data, spec.constraints), lambda i: n_routes + i, add)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(np.zeros(n_vars), upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("transportation", cost, rows, integrality, np.zeros(n_vars), upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"transportation MILP ended with status {result.status}: {result.message}")
     values = np.rint(result.x[:n_routes]).astype(int).reshape(n_suppliers, n_customers)
     objective = -result.fun if spec.objective in FAMILIES["transportation"].maximized else result.fun
     return Result(OPTIMAL, int(round(objective)), {"ship": values.tolist()})
@@ -638,22 +591,14 @@ def solve_facility_location(data: dict, spec: Spec) -> Result:
             add({x(s, c): data["demand"][c] for c in range(n_customers)}, -np.inf, data["capacity"][s])
     if "max_sites" in spec.constraints:
         add(dict.fromkeys(range(n_sites), 1), -np.inf, data["max_sites"])
-    for s, c in facility_location_numbers.active(data, spec, "forbidden"):
+    for s, c in active(data, spec, "forbidden"):
         upper[x(s, c)] = 0
-    for s in facility_location_numbers.active(data, spec, "must_open"):
+    for s in active(data, spec, "must_open"):
         lower[s] = 1
     add_milp_rows(active_shared(data, spec.constraints), lambda i: i, add)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(lower, upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("facility_location", cost, rows, integrality, lower, upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"facility_location MILP ended with status {result.status}: {result.message}")
     values = np.rint(result.x)
     assign = values[n_sites : n_sites + n_x].reshape(n_sites, n_customers).argmax(axis=0)
     objective = -result.fun if spec.objective in FAMILIES["facility_location"].maximized else result.fun
@@ -666,16 +611,9 @@ def _solve_continuous(
 ) -> tuple[Result | None, np.ndarray | None]:
     """Solve a model in continuous nonnegative variables; the cost is negated here for a maximized objective."""
     sign = -1.0 if spec.objective in FAMILIES[family].maximized else 1.0
-    result = milp(
-        sign * cost,
-        constraints=rows.constraint(),
-        bounds=Bounds(np.zeros(len(cost)), upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve(family, sign * cost, rows, None, np.zeros(len(cost)), upper)
+    if result is None:
         return Result(INFEASIBLE, None, None), None
-    if result.status != 0:
-        raise TimeoutError(f"{family} MILP ended with status {result.status}: {result.message}")
     return None, np.maximum(result.x, 0.0)
 
 
@@ -823,17 +761,9 @@ def solve_tsp(data: dict, spec: Spec) -> Result:
         add({position(a): 1, position(b): -1}, -np.inf, -1)
     for i, j in data["must_follow"] if "must_follow" in spec.constraints else []:
         add({arc(i, j): 1}, 1, 1)
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=integrality,
-        bounds=Bounds(lower, upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("tsp", cost, rows, integrality, lower, upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"tsp MILP ended with status {result.status}: {result.message}")
     successor = {i: j for i, j in pairs if result.x[arc(i, j)] > 0.5}
     tour = [0]
     while len(tour) < n and tour[-1] in successor:
@@ -882,17 +812,9 @@ def solve_network_flow(data: dict, spec: Spec) -> Result:
             add({flow(i, j): 1, used(i, j): -data["min_shipment"]}, 0, np.inf)
     if "max_arcs" in spec.constraints:
         add({used(i, j): 1 for i, j in arcs}, -np.inf, data["max_arcs"])
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=np.ones(2 * n_arcs),
-        bounds=Bounds(np.zeros(2 * n_arcs), upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("network_flow", cost, rows, np.ones(2 * n_arcs), np.zeros(2 * n_arcs), upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"network_flow MILP ended with status {result.status}: {result.message}")
     objective = -result.fun if spec.objective == "max_flow" else result.fun
     values = np.rint(result.x[:n_arcs]).astype(int).reshape(n, n)
     return Result(OPTIMAL, int(round(objective)), {"flow": values.tolist()})
@@ -927,17 +849,9 @@ def solve_diet(data: dict, spec: Spec) -> Result:
         cost[:n] = [-content[f][0] for f in range(n)]
     else:
         cost[:n] = data["cost"] if spec.objective == "min_cost" else 1
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=np.ones(2 * n),
-        bounds=Bounds(np.zeros(2 * n), np.array([*bounds, *[1] * n])),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("diet", cost, rows, np.ones(2 * n), np.zeros(2 * n), np.array([*bounds, *[1] * n]))
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"diet MILP ended with status {result.status}: {result.message}")
     objective = -result.fun if spec.objective == "max_nutrient" else result.fun
     return Result(OPTIMAL, int(round(objective)), {"servings": np.rint(result.x[:n]).astype(int).tolist()})
 
@@ -990,17 +904,9 @@ def solve_aircraft_landing(data: dict, spec: Spec) -> Result:
     else:
         cost[early : 2 * n] = data["early_penalty"]
         cost[tardy : 3 * n] = data["late_penalty"]
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=np.ones(n_vars),
-        bounds=Bounds(lower, upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("aircraft_landing", cost, rows, np.ones(n_vars), lower, upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"aircraft_landing MILP ended with status {result.status}: {result.message}")
     objective = -result.fun if spec.objective == "max_min_gap" else result.fun
     return Result(OPTIMAL, int(round(objective)), {"landing": np.rint(result.x[:n]).astype(int).tolist()})
 
@@ -1042,17 +948,9 @@ def solve_facility_dispersion(data: dict, spec: Spec) -> Result:
             cost[k] = -distance[a][b]
     upper = np.ones(n_vars)
     upper[nearest] = farthest
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=np.ones(n_vars),
-        bounds=Bounds(np.zeros(n_vars), upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("facility_dispersion", cost, rows, np.ones(n_vars), np.zeros(n_vars), upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"facility_dispersion MILP ended with status {result.status}: {result.message}")
     selected = [s for s in range(n) if result.x[s] > 0.5]
     return Result(OPTIMAL, int(round(-result.fun)), {"selected": selected})
 
@@ -1106,17 +1004,9 @@ def solve_flow_shop(data: dict, spec: Spec) -> Result:
         for j in range(n):
             add({tardy + j: 1, start(j, m - 1): -1}, processing[j][m - 1] - data["due"][j], np.inf)
         cost[tardy:] = 1
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=np.ones(n_vars),
-        bounds=Bounds(np.zeros(n_vars), upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("flow_shop", cost, rows, np.ones(n_vars), np.zeros(n_vars), upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"flow_shop MILP ended with status {result.status}: {result.message}")
     objective = result.fun
     if spec.objective == "min_total_completion":
         objective += sum(processing[j][m - 1] for j in range(n))
@@ -1168,17 +1058,9 @@ def solve_unit_commitment(data: dict, spec: Spec) -> Result:
             cost[on(u, t)] = data["fixed_cost"][u]
             cost[output(u, t)] = data["unit_cost"][u]
             cost[start(u, t)] = data["startup_cost"][u]
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=np.ones(3 * cells),
-        bounds=Bounds(np.zeros(3 * cells), upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("unit_commitment", cost, rows, np.ones(3 * cells), np.zeros(3 * cells), upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"unit_commitment MILP ended with status {result.status}: {result.message}")
     values = np.rint(result.x[cells : 2 * cells]).astype(int).reshape(n, horizon)
     return Result(OPTIMAL, int(round(result.fun)), {"output": values.tolist()})
 
@@ -1232,17 +1114,9 @@ def solve_cutting_stock(data: dict, spec: Spec) -> Result:
     cost = np.zeros(n_vars)
     for r, (s, _) in enumerate(rolls):
         cost[used(r)] = weight[spec.objective][s]
-    result = milp(
-        cost,
-        constraints=rows.constraint(),
-        integrality=np.ones(n_vars),
-        bounds=Bounds(np.zeros(n_vars), upper),
-        options={"time_limit": TIME_LIMIT_SECONDS},
-    )
-    if result.status == 2:
+    result = _solve("cutting_stock", cost, rows, np.ones(n_vars), np.zeros(n_vars), upper)
+    if result is None:
         return Result(INFEASIBLE, None, None)
-    if result.status != 0:
-        raise TimeoutError(f"cutting_stock MILP ended with status {result.status}: {result.message}")
     x = np.rint(result.x).astype(int)
     chosen = [
         {"stock": s, "cuts": [int(x[cut(r, i)]) for i in range(n)]} for r, (s, _) in enumerate(rolls) if x[used(r)]

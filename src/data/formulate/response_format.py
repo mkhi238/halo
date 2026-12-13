@@ -46,12 +46,16 @@ def format_answer(paradigm: str, code: str) -> str:
     return f"<PARADIGM>{paradigm.upper()}</PARADIGM>\n<MODEL>{code}</MODEL>"
 
 
+def _strip_fences(code: str) -> str:
+    return re.sub(r"^```\w*\n|```\s*$", "", code.strip()).strip()
+
+
 def extract_code(text: str, paradigm: str) -> str | None:
     """The code of the answer, or None when the answer is malformed or names another paradigm."""
     match = ANSWER_PATTERN.search(text)
     if match is None or match.group(1).lower() != paradigm:
         return None
-    return re.sub(r"^```\w*\n|```\s*$", "", match.group(2).strip()).strip()
+    return _strip_fences(match.group(2))
 
 
 def extract_any_code(text: str, allowed: tuple[str, ...] = ("milp", "cp")) -> tuple[str, str] | None:
@@ -62,7 +66,7 @@ def extract_any_code(text: str, allowed: tuple[str, ...] = ("milp", "cp")) -> tu
     paradigm = match.group(1).lower()
     if paradigm not in allowed:
         return None
-    return paradigm, re.sub(r"^```\w*\n|```\s*$", "", match.group(2).strip()).strip()
+    return paradigm, _strip_fences(match.group(2))
 
 
 def numbers_in_text_request(paradigm: str, description: str) -> str:
@@ -90,6 +94,16 @@ def paradigm_agnostic_request(description: str, target_paradigm: str | None = No
     )
 
 
+def _solve_function(tree: ast.Module) -> ast.FunctionDef | None:
+    return next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "solve"), None)
+
+
+def _line_starts(code: str) -> list[int]:
+    """The byte offset at which each line of the code starts, as ast's col_offset counts."""
+    lines = code.encode().splitlines(keepends=True)
+    return [sum(map(len, lines[:index])) for index in range(len(lines))]
+
+
 def numbers_in_text_flaw(code: str) -> str | None:
     """Why an answer to a numbers-in-text request breaks its form, or None: solve opens with a written analysis,
     types the numbers in itself and never reads its argument."""
@@ -97,7 +111,7 @@ def numbers_in_text_flaw(code: str) -> str | None:
         tree = ast.parse(code)
     except SyntaxError as error:
         return f"syntax error: {error.msg}"
-    solve = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "solve"), None)
+    solve = _solve_function(tree)
     if solve is None or len(solve.args.args) != 1:
         return "no solve(data) function"
     if len((ast.get_docstring(solve) or "").split()) < MIN_ANALYSIS_WORDS:
@@ -182,8 +196,7 @@ def unround(code: str) -> str:
         if isinstance(key, ast.Constant) and key.value == "objective"
         for child in ast.walk(value)
     }
-    lines = code.encode().splitlines(keepends=True)
-    starts = [sum(map(len, lines[:index])) for index in range(len(lines))]
+    starts = _line_starts(code)
     spans: list[tuple[int, int, str]] = []
     for node in ast.walk(tree):
         value = _rounded_value(node)
@@ -214,28 +227,37 @@ def _bound_list_flaw(expr: ast.AST, check_positive_inf: bool) -> str | None:
     return None
 
 
+def _bound_arguments(call: ast.Call) -> list[tuple[ast.AST, bool]]:
+    """The bound expressions a LinearConstraint or Bounds call passes, each with whether it is a lower bound."""
+    callee = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", None)
+    if callee == "LinearConstraint":
+        lower = call.args[1] if len(call.args) >= 2 else None
+        upper = call.args[2] if len(call.args) >= 3 else None
+        for kw in call.keywords:
+            if kw.arg == "lb":
+                lower = kw.value
+            elif kw.arg == "ub":
+                upper = kw.value
+        return [(expr, is_lower) for expr, is_lower in ((lower, True), (upper, False)) if expr is not None]
+    if callee == "Bounds":
+        positional = [(arg, index == 0) for index, arg in enumerate(call.args[:2])]
+        return positional + [(kw.value, kw.arg == "lb") for kw in call.keywords if kw.arg in ("lb", "ub")]
+    return []
+
+
 def milp_code_flaw(code: str) -> str | None:
     """Why MILP candidate code has a known hygiene or scipy.optimize.milp flaw, or None when clean."""
     try:
         tree = ast.parse(code)
     except SyntaxError as error:
         return f"syntax error: {error.msg}"
-    solve = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "solve"), None)
-    if solve is not None:
-        for stmt in solve.body:
-            if (
-                isinstance(stmt, ast.Assign)
-                and isinstance(stmt.value, ast.Dict)
-                and any(isinstance(t, ast.Name) and t.id == "data" for t in stmt.targets)
-            ):
-                return "solve assigns a literal data = {...} dict"
-            if (
-                isinstance(stmt, ast.AnnAssign)
-                and isinstance(stmt.target, ast.Name)
-                and stmt.target.id == "data"
-                and isinstance(stmt.value, ast.Dict)
-            ):
-                return "solve assigns a literal data = {...} dict"
+    solve = _solve_function(tree)
+    for stmt in solve.body if solve is not None else []:
+        if not isinstance(stmt, ast.Assign | ast.AnnAssign) or not isinstance(stmt.value, ast.Dict):
+            continue
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        if any(isinstance(t, ast.Name) and t.id == "data" for t in targets):
+            return "solve assigns a literal data = {...} dict"
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Call)
@@ -248,47 +270,23 @@ def milp_code_flaw(code: str) -> str | None:
             for key, value in zip(node.keys, node.values, strict=True):
                 if isinstance(key, ast.Constant) and key.value == "objective" and _wraps_rounding_call(value):
                     return 'returned "objective" is wrapped in round() or int()'
+        bounds = []
         if isinstance(node, ast.Assign):
             names = {t.id.lower() for t in node.targets if isinstance(t, ast.Name)}
             if names & BOUND_LIST_NAMES:
-                flaw = _bound_list_flaw(node.value, check_positive_inf=bool(names & LOWER_BOUND_NAMES))
-                if flaw is not None:
-                    return flaw
-        if isinstance(node, ast.Call):
-            callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
-            if callee == "LinearConstraint":
-                lb_expr = node.args[1] if len(node.args) >= 2 else None
-                ub_expr = node.args[2] if len(node.args) >= 3 else None
-                for kw in node.keywords:
-                    if kw.arg == "lb":
-                        lb_expr = kw.value
-                    elif kw.arg == "ub":
-                        ub_expr = kw.value
-                if lb_expr is not None:
-                    flaw = _bound_list_flaw(lb_expr, check_positive_inf=True)
-                    if flaw is not None:
-                        return flaw
-                if ub_expr is not None:
-                    flaw = _bound_list_flaw(ub_expr, check_positive_inf=False)
-                    if flaw is not None:
-                        return flaw
-            elif callee == "Bounds":
-                for idx, arg in enumerate(node.args[:2]):
-                    flaw = _bound_list_flaw(arg, check_positive_inf=(idx == 0))
-                    if flaw is not None:
-                        return flaw
-                for kw in node.keywords:
-                    if kw.arg in ("lb", "ub"):
-                        flaw = _bound_list_flaw(kw.value, check_positive_inf=(kw.arg == "lb"))
-                        if flaw is not None:
-                            return flaw
+                bounds = [(node.value, bool(names & LOWER_BOUND_NAMES))]
+        elif isinstance(node, ast.Call):
+            bounds = _bound_arguments(node)
+        for expr, lower in bounds:
+            flaw = _bound_list_flaw(expr, check_positive_inf=lower)
+            if flaw is not None:
+                return flaw
     return None
 
 
 def without_solution(code: str) -> str:
     """The code with every returned "solution" entry written as None; raises ValueError when it has none."""
-    lines = code.encode().splitlines(keepends=True)
-    starts = [sum(map(len, lines[:index])) for index in range(len(lines))]
+    starts = _line_starts(code)
     found = sorted(
         (starts[value.lineno - 1] + value.col_offset, starts[value.end_lineno - 1] + value.end_col_offset)
         for node in ast.walk(ast.parse(code))
@@ -318,7 +316,7 @@ def with_data_literal(code: str, data: dict) -> str:
     """The formulation with solve's data written in as a literal dict and its argument renamed and unused, so it
     answers a numbers-in-text request; raises ValueError when solve's layout does not allow that rewrite."""
     tree = ast.parse(code)
-    solve = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "solve"), None)
+    solve = _solve_function(tree)
     if solve is None or len(solve.args.args) != 1:
         raise ValueError("no solve(data) function")
     if any(isinstance(n, ast.Name) and n.id == QUESTION_ARGUMENT for n in ast.walk(tree)):
