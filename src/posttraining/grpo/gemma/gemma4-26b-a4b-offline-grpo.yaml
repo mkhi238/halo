@@ -14,7 +14,7 @@ test_size: 0.05
 
 loss_type: dapo
 advantage_method: quantile_norm
-kl_beta: 0.05
+kl_beta: 0.10
 initial_min_log_prob: -0.5
 min_log_prob: -3.0
 drop_degenerate_groups: true

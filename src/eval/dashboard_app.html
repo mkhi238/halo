@@ -245,7 +245,7 @@ textarea.sql-box {
       <div class="card-head">
         <div>
           <h2>Accuracy Overview (%)</h2>
-          <div class="sub">Latest active base and SFT runs across public MILP benchmarks and held-out test set</div>
+          <div class="sub">Latest active base, SFT, and GRPO runs across public MILP benchmarks and held-out test set</div>
         </div>
         <label class="toggle-row">
           <input type="checkbox" id="toggleOlder" />
@@ -283,7 +283,7 @@ textarea.sql-box {
         <div class="filter-bar">
           <label for="slotFilter">Model:</label>
           <select id="slotFilter">
-            <option value="all">All 4 Models</option>
+            <option value="all">All 6 Models</option>
           </select>
         </div>
       </div>
@@ -388,9 +388,11 @@ LIMIT 50</textarea>
 <script>
 const SLOT_COLORS = {
   gemma_base: "#93c5fd",
-  gemma_sft: "#1d4ed8",
-  nemotron_base: "#c4b5fd",
-  nemotron_sft: "#6d28d9"
+  gemma_sft: "#2563eb",
+  gemma_grpo: "#1e3a8a",
+  nemotron_base: "#ddd6fe",
+  nemotron_sft: "#7c3aed",
+  nemotron_grpo: "#4c1d95"
 };
 const LINE_COLORS = ["#1d4ed8", "#7c3aed", "#059669", "#d97706", "#dc2626", "#0891b2"];
 let STATE = null;
@@ -450,9 +452,9 @@ function renderPage1(data) {
       "logior", "mamo_easylp", "nl4opt", "all", "macro_all", "mamo_complexlp"];
     const labels = {
       industryor: "IndustryOR", mamo_complex: "Mamo-210", optmath_bench: "OptMATH",
-      combined_3_hard: "Combined (3 Hard)", macro_3_hard: "Macro (3 Hard)",
+      combined_3_hard: "3-Hard Weighted Avg", macro_3_hard: "3-Hard Unweighted Avg",
       logior: "LogiOR", mamo_easylp: "Mamo-Easy", nl4opt: "NL4Opt",
-      all: "Combined (All)", macro_all: "Macro (All)", mamo_complexlp: "Mamo-197"
+      all: "All-6 Weighted Avg", macro_all: "All-6 Unweighted Avg", mamo_complexlp: "Mamo-197"
     };
     if (!data.older_runs.length) {
       document.getElementById("olderTableWrap").innerHTML = '<div class="sub">No older runs.</div>';
@@ -476,7 +478,7 @@ function buildBarChartSvg(data) {
   const rows = data.benchmark_rows;
   const slots = data.primary_slots;
   const W = 1080, padL = 190, padR = 30, padT = 16, padB = 34;
-  const groupH = 44, barH = 8, gap = 2;
+  const groupH = 58, barH = 7, gap = 2;
   const H = padT + rows.length * groupH + padB;
   const plotW = W - padL - padR;
   let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block;">`;
@@ -488,7 +490,7 @@ function buildBarChartSvg(data) {
   rows.forEach((row, idx) => {
     const y0 = padT + idx * groupH;
     const fw = row.is_summary ? "700" : "500";
-    svg += `<text x="${padL - 10}" y="${y0 + 22}" text-anchor="end" fill="#0f172a" `
+    svg += `<text x="${padL - 10}" y="${y0 + 30}" text-anchor="end" fill="#0f172a" `
       + `font-size="12" font-weight="${fw}">${esc(row.label)}</text>`;
     slots.forEach((s, si) => {
       const val = (data.accuracy_matrix[row.key] || {})[s.key];
@@ -704,7 +706,7 @@ function renderPage4(data) {
   html += "</tbody></table>";
   document.getElementById("testTableWrap").innerHTML = html;
 
-  const sftSlots = ["gemma_sft", "nemotron_sft"]
+  const sftSlots = ["gemma_sft", "gemma_grpo", "nemotron_sft", "nemotron_grpo"]
     .map(k => ({ key: k, entry: data.training.test_set_slots[k] }))
     .filter(x => x.entry && Object.keys(x.entry.families || {}).length);
   if (!sftSlots.length) {

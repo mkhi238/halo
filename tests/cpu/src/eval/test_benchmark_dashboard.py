@@ -44,10 +44,15 @@ def test_a_superseded_benchmark_is_logged_apart_and_left_out_of_the_totals():
     assert "benchmark/mamo_complexlp/pass_rate" not in metrics
     assert metrics["benchmark/combined_3_hard/num_passed"] == 1
     assert metrics["benchmark/combined_3_hard/pass_rate"] == pytest.approx(1 / 3)
+    assert metrics["benchmark/combined_3_hard/accuracy"] == pytest.approx(1 / 3)
+    assert metrics["benchmark/industryor/accuracy"] == pytest.approx(0.5)
     assert metrics["benchmark/macro_3_hard/pass_rate"] == pytest.approx(0.25)
+    assert metrics["benchmark/macro_3_hard/accuracy"] == pytest.approx(0.25)
     assert metrics["benchmark/macro_all/pass_rate"] == pytest.approx((0.5 + 0.0 + 1.0) / 3)
+    assert metrics["benchmark/macro_all/accuracy"] == pytest.approx((0.5 + 0.0 + 1.0) / 3)
     assert metrics["benchmark/headline/num_passed"] == 1
     assert metrics["benchmark/headline/pass_rate"] == pytest.approx(1 / 3)
+    assert metrics["benchmark/headline/accuracy"] == pytest.approx(1 / 3)
     assert metrics["benchmark/all/num_passed"] == 2
     assert metrics["benchmark/all/num_unverified"] == 1
     assert metrics["benchmark/all/pass_rate"] == pytest.approx(2 / 4)

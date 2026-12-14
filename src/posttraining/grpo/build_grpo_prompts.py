@@ -9,7 +9,9 @@ import json
 import logging
 import math
 import random
+import re
 import tempfile
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from src.data.formulate.response_format import SFT_SYSTEM_PROMPT, numbers_in_text_request, paradigm_agnostic_request
@@ -23,16 +25,43 @@ DEFAULT_COUNT = 600
 DEFAULT_SEED = 999
 DEFAULT_MAX_QUESTION_CHARS = 3000
 DEFAULT_MAX_JACCARD = 0.45
+PROBLEM_KINDS = ("pure_integer", "continuous_lp", "mixed_int_cont")
+_INT_VTYPE_RE = re.compile(r"GRB\.(?:BINARY|INTEGER)")
+_CONT_VTYPE_RE = re.compile(r"GRB\.CONTINUOUS")
+_ADDVAR_RE = re.compile(r"\.addVars?\(")
 
 
-def prompt_row(row_id: int, question: str, answer: float, target_paradigm: str | None = "milp", agnostic: bool = True) -> dict:
+def classify_problem_kind(reference_output: str) -> str:
+    """Classify an OptMATH-Train row as pure_integer, continuous_lp, or mixed_int_cont from its reference code."""
+    has_int = bool(_INT_VTYPE_RE.search(reference_output))
+    has_cont = bool(_CONT_VTYPE_RE.search(reference_output))
+    if has_int and has_cont:
+        return "mixed_int_cont"
+    if has_int:
+        # Gurobi addVar/addVars defaults to GRB.CONTINUOUS when vtype is omitted.
+        add_calls = _ADDVAR_RE.findall(reference_output)
+        int_calls = _INT_VTYPE_RE.findall(reference_output)
+        if len(add_calls) > len(int_calls):
+            return "mixed_int_cont"
+        return "pure_integer"
+    return "continuous_lp"
+
+
+def prompt_row(
+    row_id: int,
+    question: str,
+    answer: float,
+    target_paradigm: str | None = "milp",
+    agnostic: bool = True,
+    problem_kind: str | None = None,
+) -> dict:
     """Format one eligible OptMATH-Train problem for both vllm_answers.py and build_grpo_dataset.py."""
     user_text = (
         paradigm_agnostic_request(question, target_paradigm=target_paradigm)
         if agnostic
         else numbers_in_text_request(target_paradigm or "milp", question)
     )
-    return {
+    row = {
         "problem_id": f"{SOURCE}-{row_id}",
         "paradigm": target_paradigm or "any",
         "source": SOURCE,
@@ -42,6 +71,9 @@ def prompt_row(row_id: int, question: str, answer: float, target_paradigm: str |
             {"role": "user", "content": user_text},
         ],
     }
+    if problem_kind is not None:
+        row["problem_kind"] = problem_kind
+    return row
 
 
 def collect_grpo_prompts(
@@ -105,17 +137,42 @@ def collect_grpo_prompts(
                 continue
             seen_questions.add(question)
             target = None if (open_choice_every > 0 and len(eligible) % open_choice_every == 0) else "milp"
-            eligible.append(prompt_row(row_id, question, answer, target_paradigm=target, agnostic=True))
+            kind = classify_problem_kind(str(raw.get("output") or ""))
+            eligible.append(
+                prompt_row(row_id, question, answer, target_paradigm=target, agnostic=True, problem_kind=kind)
+            )
             stats["eligible"] += 1
     return eligible, stats
 
 
-def sample_grpo_prompts(eligible: list[dict], count: int, seed: int) -> list[dict]:
-    """Deterministically sample up to `count` eligible GRPO prompt rows."""
+def sample_grpo_prompts(eligible: list[dict], count: int, seed: int, balanced: bool = False) -> list[dict]:
+    """Deterministically sample up to `count` eligible GRPO prompt rows, optionally stratified by problem_kind."""
     if count <= 0:
         raise ValueError(f"count must be > 0, got {count}")
     rng = random.Random(seed)
-    return rng.sample(eligible, min(count, len(eligible)))
+    if not balanced:
+        return rng.sample(eligible, min(count, len(eligible)))
+    buckets: dict[str, list[dict]] = defaultdict(list)
+    for row in eligible:
+        buckets[row.get("problem_kind", "continuous_lp")].append(row)
+    present_kinds = [kind for kind in PROBLEM_KINDS if buckets[kind]]
+    if not present_kinds:
+        return rng.sample(eligible, min(count, len(eligible)))
+    base_quota, remainder = divmod(min(count, len(eligible)), len(present_kinds))
+    chosen: list[dict] = []
+    chosen_ids: set[str] = set()
+    for idx, kind in enumerate(present_kinds):
+        quota = base_quota + (1 if idx < remainder else 0)
+        pool = buckets[kind]
+        picks = rng.sample(pool, min(quota, len(pool)))
+        chosen.extend(picks)
+        chosen_ids.update(row["problem_id"] for row in picks)
+    shortfall = min(count, len(eligible)) - len(chosen)
+    if shortfall > 0:
+        leftover = [row for row in eligible if row["problem_id"] not in chosen_ids]
+        chosen.extend(rng.sample(leftover, min(shortfall, len(leftover))))
+    rng.shuffle(chosen)
+    return chosen
 
 
 def build_grpo_prompts(
@@ -126,7 +183,9 @@ def build_grpo_prompts(
     seed: int = DEFAULT_SEED,
     exclude_paths: tuple[Path, ...] = (),
     max_question_chars: int = DEFAULT_MAX_QUESTION_CHARS,
-) -> dict[str, int]:
+    open_choice_every: int = 0,
+    balanced: bool = False,
+) -> dict[str, object]:
     """Build and write a deduplicated native-prose GRPO prompt JSONL and return its audit stats."""
     if out_path.exists():
         raise FileExistsError(f"output file already exists: {out_path}")
@@ -136,16 +195,27 @@ def build_grpo_prompts(
             excluded_ids |= load_done_ids(path)
     with open_read_only(db_path) as con:
         index, _ = benchmark_index(con)
-    eligible, stats = collect_grpo_prompts(source_path, index, excluded_ids, max_question_chars)
-    chosen = sample_grpo_prompts(eligible, count, seed)
-    stats["excluded_ids_loaded"] = len(excluded_ids)
-    stats["sampled"] = len(chosen)
+    eligible, stats = collect_grpo_prompts(
+        source_path,
+        index,
+        excluded_ids,
+        max_question_chars,
+        open_choice_every=open_choice_every,
+    )
+    chosen = sample_grpo_prompts(eligible, count, seed, balanced=balanced)
+    audit: dict[str, object] = {
+        **stats,
+        "excluded_ids_loaded": len(excluded_ids),
+        "sampled": len(chosen),
+        "sampled_by_paradigm": dict(sorted(Counter(row["paradigm"] for row in chosen).items())),
+        "sampled_by_kind": dict(sorted(Counter(row.get("problem_kind", "unknown") for row in chosen).items())),
+    }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", dir=out_path.parent, delete=False, encoding="utf-8") as tmp:
         tmp.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in chosen)
         staged = Path(tmp.name)
     staged.replace(out_path)
-    return stats
+    return audit
 
 
 def main() -> None:
@@ -163,6 +233,17 @@ def main() -> None:
         help="JSONL of problem_ids to exclude (repeatable; defaults to exports/outside/native_optmath.jsonl)",
     )
     parser.add_argument("--max-question-chars", type=int, default=DEFAULT_MAX_QUESTION_CHARS)
+    parser.add_argument(
+        "--open-choice-every",
+        type=int,
+        default=0,
+        help="Emit paradigm='any' (free MILP/CP choice) every N eligible rows; 1 = all open-choice, 0 = MILP target.",
+    )
+    parser.add_argument(
+        "--balanced",
+        action="store_true",
+        help="Stratify sampled prompts evenly across pure_integer, continuous_lp, and mixed_int_cont.",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     excludes = tuple(args.exclude_jsonl) if args.exclude_jsonl else (default_exclude,)
@@ -174,6 +255,8 @@ def main() -> None:
         seed=args.seed,
         exclude_paths=excludes,
         max_question_chars=args.max_question_chars,
+        open_choice_every=args.open_choice_every,
+        balanced=args.balanced,
     )
     logger.info("%s", json.dumps(stats, indent=2, sort_keys=True))
 

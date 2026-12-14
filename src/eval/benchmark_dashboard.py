@@ -125,16 +125,22 @@ def run_metrics(run: dict) -> dict[str, float]:
     if totals["all"]:
         metrics |= _outcome_metrics("benchmark/all", totals["all"])
     if hard_rates:
-        metrics["benchmark/macro_3_hard/pass_rate"] = sum(hard_rates) / len(hard_rates)
+        macro_hard = sum(hard_rates) / len(hard_rates)
+        metrics["benchmark/macro_3_hard/pass_rate"] = macro_hard
+        metrics["benchmark/macro_3_hard/accuracy"] = macro_hard
     if all_rates:
-        metrics["benchmark/macro_all/pass_rate"] = sum(all_rates) / len(all_rates)
+        macro_all = sum(all_rates) / len(all_rates)
+        metrics["benchmark/macro_all/pass_rate"] = macro_all
+        metrics["benchmark/macro_all/accuracy"] = macro_all
     return metrics
 
 
 def _outcome_metrics(prefix: str, counts: dict[str, int]) -> dict[str, float]:
     passed, failed, unverified = (counts.get(k, 0) for k in ("passed", "failed", "unverified"))
+    rate = passed / (passed + failed) if passed + failed else 0.0
     return {
-        f"{prefix}/pass_rate": passed / (passed + failed) if passed + failed else 0.0,
+        f"{prefix}/pass_rate": rate,
+        f"{prefix}/accuracy": rate,
         f"{prefix}/num_passed": passed,
         f"{prefix}/num_failed": failed,
         f"{prefix}/num_unverified": unverified,

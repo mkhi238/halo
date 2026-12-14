@@ -6,6 +6,7 @@ from src.data.formulate.response_format import SFT_SYSTEM_PROMPT, paradigm_agnos
 from src.eval.benchmark_overlap import DescriptionIndex
 from src.posttraining.grpo.build_grpo_prompts import (
     build_grpo_prompts,
+    classify_problem_kind,
     collect_grpo_prompts,
     sample_grpo_prompts,
 )
@@ -98,3 +99,32 @@ def test_build_grpo_prompts_end_to_end_and_deterministic_sampling(database, tmp_
         build_grpo_prompts(source, db_path, out_a, count=1, seed=999)
     with pytest.raises(ValueError, match="count must be > 0"):
         sample_grpo_prompts(rows_a, 0, 999)
+
+
+def test_classify_problem_kind_and_balanced_open_choice_sampling(database, tmp_path):
+    assert classify_problem_kind("x = m.addVars(n, vtype=GRB.BINARY)") == "pure_integer"
+    assert classify_problem_kind("x = m.addVars(n, name='flow')") == "continuous_lp"
+    assert classify_problem_kind("y = m.addVars(n, vtype=GRB.BINARY)\nx = m.addVars(n, name='q')") == "mixed_int_cont"
+
+    db_path, _ = database
+    source = tmp_path / "OptMATH-Train.jsonl"
+    source.write_text(
+        "".join(
+            [
+                json.dumps({"input": "Pure integer knapsack item selection problem.", "output": "m.addVars(n, vtype=GRB.BINARY)", "answer": 10.0}) + "\n",
+                json.dumps({"input": "Pure integer graph coloring assignment problem.", "output": "m.addVars(n, vtype=GRB.INTEGER)", "answer": 11.0}) + "\n",
+                json.dumps({"input": "Continuous linear flow across warehouses problem.", "output": "m.addVars(n, vtype=GRB.CONTINUOUS)", "answer": 12.0}) + "\n",
+                json.dumps({"input": "Continuous resource blending supply chain problem.", "output": "m.addVars(n, name='x')", "answer": 13.0}) + "\n",
+                json.dumps({"input": "Mixed facility opening and continuous shipments.", "output": "m.addVars(n, vtype=GRB.BINARY)\nm.addVars(n, vtype=GRB.CONTINUOUS)", "answer": 14.0}) + "\n",
+                json.dumps({"input": "Mixed lot sizing setup binary and continuous stock.", "output": "m.addVars(n, vtype=GRB.BINARY)\nm.addVars(n, name='q')", "answer": 15.0}) + "\n",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "grpo_open_balanced.jsonl"
+    stats = build_grpo_prompts(source, db_path, out, count=3, seed=42, open_choice_every=1, balanced=True)
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 3
+    assert all(row["paradigm"] == "any" for row in rows)
+    assert stats["sampled_by_paradigm"] == {"any": 3}
+    assert stats["sampled_by_kind"] == {"continuous_lp": 1, "mixed_int_cont": 1, "pure_integer": 1}

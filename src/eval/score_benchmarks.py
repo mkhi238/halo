@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from src.data.formulate.response_format import SYSTEM_PROMPT, extract_code, numbers_in_text_request
+from src.data.formulate.response_format import SYSTEM_PROMPT, extract_any_code, extract_code, numbers_in_text_request
 from src.data.formulate.score_candidate import FAILED, PASSED, REJECTED, UNVERIFIED, WHOLE_RUN_TIMEOUT, run_candidate
 
 if TYPE_CHECKING:
@@ -60,11 +60,18 @@ def matches_answer(objective: float, answer: float) -> bool:
     return abs(objective - answer) <= RELATIVE_TOLERANCE * max(1.0, abs(answer))
 
 
-def score_answer(text: str, description: str, answer: float) -> tuple[str, str | None, str | None]:
+def score_answer(
+    text: str, description: str, answer: float, paradigm: str = "milp"
+) -> tuple[str, str | None, str | None]:
     """Score one model answer against the stored optimum; returns (outcome, reason, code)."""
-    code = extract_code(text, "milp")
+    if paradigm == "any":
+        extracted = extract_any_code(text)
+        code = extracted[1] if extracted is not None else None
+    else:
+        code = extract_code(text, paradigm)
     if code is None:
-        return FAILED, "answer not in the required MILP format", None
+        expected = "MILP or CP" if paradigm == "any" else paradigm.upper()
+        return FAILED, f"answer not in the required {expected} format", None
     run = run_candidate(code, [{"question": description}])
     if run.error is not None:
         # The code filter is hygiene, not a semantic check, so a rejected answer is unproven rather than wrong.

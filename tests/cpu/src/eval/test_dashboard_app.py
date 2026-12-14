@@ -65,6 +65,9 @@ def _create_duckdb(path: Path) -> None:
             ("sft-gemma-formulation-v3-step-80", "gemma-sft-v3", "industryor", "ind-3", "passed", None),
             ("sft-gemma-formulation-v3-step-80", "gemma-sft-v3", "mamo_complex", "mc-1", "passed", None),
             ("sft-gemma-formulation-v3-step-80", "gemma-sft-v3", "optmath_bench", "opt-1", "passed", None),
+            ("sft-gemma-grpo-v4-step-50", "gemma-grpo-v4", "industryor", "ind-1", "passed", None),
+            ("sft-gemma-grpo-v4-step-50", "gemma-grpo-v4", "industryor", "ind-2", "passed", None),
+            ("sft-gemma-grpo-v4-step-50", "gemma-grpo-v4", "industryor", "ind-3", "passed", None),
             ("sft-nemotron-formulation-r2-step-96", "nemotron-sft-r2", "industryor", "ind-1", "passed", None),
             (
                 "sft-nemotron-formulation-r2-step-96",
@@ -74,6 +77,8 @@ def _create_duckdb(path: Path) -> None:
                 "failed",
                 "bad return value: {'status': 'infeasible'}",
             ),
+            ("sft-nemotron-grpo-v4-step-40", "nemotron-grpo-v4", "industryor", "ind-1", "passed", None),
+            ("sft-nemotron-grpo-v4-step-40", "nemotron-grpo-v4", "industryor", "ind-2", "passed", None),
         ]
         sql = "INSERT INTO {schema}.milp (run_id, model, benchmark, problem_id, result, reason) VALUES (?, ?, ?, ?, ?, ?)"
         con.executemany(sql.format(schema="evals"), evals_rows)
@@ -196,8 +201,12 @@ def test_dashboard_payload_selects_primary_runs_computes_accuracy_and_paired_dif
     assert slots["gemma_base"]["run_id"] == "bench-thinking-gemma"
     assert slots["gemma_base"]["superseded_fallback"] is False
     assert slots["gemma_sft"]["run_id"] == "sft-gemma-formulation-v3-step-80"
+    assert slots["gemma_grpo"]["run_id"] == "sft-gemma-grpo-v4-step-50"
+    assert slots["gemma_grpo"]["stage"] == "grpo"
     assert slots["nemotron_base"]["run_id"] == "bench-thinking-nemotron"
     assert slots["nemotron_sft"]["run_id"] == "sft-nemotron-formulation-r2-step-96"
+    assert slots["nemotron_grpo"]["run_id"] == "sft-nemotron-grpo-v4-step-40"
+    assert slots["nemotron_grpo"]["stage"] == "grpo"
 
     older_ids = {r["run_id"] for r in payload["older_runs"]}
     assert older_ids == {"public-baseline-old", "sft-gemma-formulation-r2-step-102"}
@@ -205,6 +214,8 @@ def test_dashboard_payload_selects_primary_runs_computes_accuracy_and_paired_dif
     acc = payload["accuracy_matrix"]
     assert acc["industryor"]["gemma_base"] == pytest.approx(2 / 3)
     assert acc["industryor"]["gemma_sft"] == pytest.approx(2 / 3)
+    assert acc["industryor"]["gemma_grpo"] == pytest.approx(1.0)
+    assert acc["industryor"]["nemotron_grpo"] == pytest.approx(1.0)
     assert acc["combined_3_hard"]["gemma_base"] == pytest.approx(3 / 5)
     assert acc["combined_3_hard"]["gemma_sft"] == pytest.approx(4 / 5)
     assert acc["macro_3_hard"]["gemma_base"] == pytest.approx((2 / 3 + 1.0 + 0.0) / 3)
@@ -273,7 +284,15 @@ def test_http_server_serves_html_health_and_api_json(tmp_path):
 
         with urllib.request.urlopen(f"{base_url}/api/data") as resp:
             data = json.loads(resp.read())
-            assert len(data["primary_slots"]) == 4
+            assert len(data["primary_slots"]) == 6
+            assert [s["key"] for s in data["primary_slots"]] == [
+                "gemma_base",
+                "gemma_sft",
+                "gemma_grpo",
+                "nemotron_base",
+                "nemotron_sft",
+                "nemotron_grpo",
+            ]
             assert len(data["benchmark_rows"]) == 11
             assert data["accuracy_matrix"]["our_test_set"]["gemma_sft"] == pytest.approx(0.94)
 
@@ -284,7 +303,7 @@ def test_http_server_serves_html_health_and_api_json(tmp_path):
 
         with urllib.request.urlopen(f"{base_url}/api/duckdb/preview?schema=sft&table=milp&limit=3") as resp:
             prev = json.loads(resp.read())
-            assert prev["total_rows"] == 8
+            assert prev["total_rows"] == 13
             assert len(prev["rows"]) == 3
 
         post_req = urllib.request.Request(
@@ -296,7 +315,7 @@ def test_http_server_serves_html_health_and_api_json(tmp_path):
         with urllib.request.urlopen(post_req) as resp:
             qres = json.loads(resp.read())
             assert qres["columns"] == ["n"]
-            assert qres["rows"] == [[8]]
+            assert qres["rows"] == [[13]]
             assert qres["truncated"] is False
 
         csv_qs = urllib.parse.urlencode(
@@ -350,7 +369,7 @@ def test_duckdb_explorer_sql_validation_and_helpers(tmp_path):
     tables = list_duckdb_tables(db_path)
     counts = {(t["schema"], t["name"]): t["row_count"] for s in tables["schemas"] for t in s["tables"]}
     assert counts[("evals", "milp")] == 9
-    assert counts[("sft", "milp")] == 8
+    assert counts[("sft", "milp")] == 13
 
     prev = preview_duckdb_table(db_path, "evals", "milp", limit=2)
     assert len(prev["rows"]) == 2 and prev["total_rows"] == 9

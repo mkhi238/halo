@@ -37,13 +37,13 @@ BENCHMARK_ROWS = (
     ("industryor", "IndustryOR", False),
     ("mamo_complex", "Mamo-Complex", False),
     ("optmath_bench", "OptMATH", False),
-    ("combined_3_hard", "Combined (3 Hard) — Micro", True),
-    ("macro_3_hard", "Macro Avg (3 Hard)", True),
+    ("combined_3_hard", "3 Hard Benchmarks — Weighted Avg", True),
+    ("macro_3_hard", "3 Hard Benchmarks — Unweighted Avg", True),
     ("logior", "LogiOR", False),
     ("mamo_easylp", "Mamo-Easy", False),
     ("nl4opt", "NL4Opt", False),
-    ("all", "Combined (All 6) — Micro", True),
-    ("macro_all", "Macro Avg (All 6)", True),
+    ("all", "All 6 Benchmarks — Weighted Avg", True),
+    ("macro_all", "All 6 Benchmarks — Unweighted Avg", True),
     ("our_test_set", "Our Test Set", True),
 )
 MACRO_KEYS = frozenset({"macro_3_hard", "macro_all"})
@@ -53,8 +53,10 @@ PUBLIC_BENCHMARK_KEYS = ("industryor", "mamo_complex", "optmath_bench", "logior"
 PRIMARY_SLOTS = (
     ("gemma_base", "gemma", "base", "Gemma Base"),
     ("gemma_sft", "gemma", "sft", "Gemma SFT"),
+    ("gemma_grpo", "gemma", "grpo", "Gemma GRPO"),
     ("nemotron_base", "nemotron", "base", "Nemotron Base"),
     ("nemotron_sft", "nemotron", "sft", "Nemotron SFT"),
+    ("nemotron_grpo", "nemotron", "grpo", "Nemotron GRPO"),
 )
 TRACEBACK_ERROR_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception):")
 VERSION_TAG_RE = re.compile(r"(?:^|[-_])([rv])(\d+)(?:$|[-_])", re.IGNORECASE)
@@ -193,11 +195,12 @@ def load_duckdb_runs(con: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
                 family = model_family(model)
             except ValueError:
                 continue
+            run_stage = "grpo" if schema == "sft" and "grpo" in run_id.lower() else stage
             entry = runs.setdefault(
                 (schema, run_id),
                 {
                     "schema": schema,
-                    "stage": stage,
+                    "stage": run_stage,
                     "family": family,
                     "run_id": run_id,
                     "model": model,
@@ -252,7 +255,7 @@ def load_duckdb_runs(con: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]:
 
 
 def select_primary_runs(runs: list[dict[str, Any]]) -> dict[str, dict[str, Any] | None]:
-    """Pick the single best run for each of the 4 model slots, preferring non-superseded and newer versions."""
+    """Pick the single best run for each of the 6 model slots, preferring non-superseded and newer versions."""
     selected: dict[str, dict[str, Any] | None] = {}
     for slot_key, family, stage, _ in PRIMARY_SLOTS:
         candidates = [r for r in runs if r["family"] == family and r["stage"] == stage]
@@ -486,8 +489,9 @@ def load_mlflow_data(mlflow_path: Path) -> dict[str, Any]:
                     rank = (1 if "thinking" in name.lower() else 0, start_time or 0, name)
                     slot_candidates[slot].append((rank, entry))
                 elif "base" not in name.lower():
-                    slot = f"{family}_sft"
-                    ver, prefer_v = _version_rank(name, "sft")
+                    stage = "grpo" if "grpo" in name.lower() else "sft"
+                    slot = f"{family}_{stage}"
+                    ver, prefer_v = _version_rank(name, stage)
                     rank = (ver, prefer_v, step, start_time or 0, name)
                     slot_candidates[slot].append((rank, entry))
     finally:
