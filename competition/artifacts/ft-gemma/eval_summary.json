@@ -1,0 +1,57 @@
+{
+  "track": "ft-gemma",
+  "baseline": 56.3,
+  "value": 60.8,
+  "points": [
+    {
+      "label": "IndustryOR (99)",
+      "baseline": 54.5,
+      "value": 48.5
+    },
+    {
+      "label": "Mamo-Complex (210)",
+      "baseline": 71.4,
+      "value": 73.8
+    },
+    {
+      "label": "OptMATH-Bench (128)",
+      "baseline": 32.8,
+      "value": 48.8
+    },
+    {
+      "label": "3-Hard Weighted Avg (437)",
+      "baseline": 56.3,
+      "value": 60.8
+    },
+    {
+      "label": "3-Hard Unweighted Avg",
+      "baseline": 52.9,
+      "value": 57.0
+    },
+    {
+      "label": "LogiOR (76)",
+      "baseline": 36.0,
+      "value": 40.0
+    },
+    {
+      "label": "Mamo-EasyLP (642)",
+      "baseline": 88.6,
+      "value": 82.6
+    },
+    {
+      "label": "NL4Opt (228)",
+      "baseline": 92.1,
+      "value": 87.3
+    },
+    {
+      "label": "All-6 Weighted Avg (1383)",
+      "baseline": 76.1,
+      "value": 74.1
+    },
+    {
+      "label": "All-6 Unweighted Avg",
+      "baseline": 62.6,
+      "value": 63.5
+    }
+  ]
+}
