@@ -1,0 +1,67 @@
+{
+  "track": "ft-nemotron",
+  "baseline": 0.2,
+  "value": 41.9,
+  "points": [
+    {
+      "label": "IndustryOR (99)",
+      "baseline": 0.0,
+      "value": 29.3
+    },
+    {
+      "label": "Mamo-Complex (210)",
+      "baseline": 0.0,
+      "value": 51.4
+    },
+    {
+      "label": "OptMATH-Bench (128)",
+      "baseline": 0.8,
+      "value": 35.9
+    },
+    {
+      "label": "3-Hard Weighted Avg (437)",
+      "baseline": 0.2,
+      "value": 41.9
+    },
+    {
+      "label": "3-Hard Unweighted Avg",
+      "baseline": 0.3,
+      "value": 38.9
+    },
+    {
+      "label": "LogiOR (76)",
+      "baseline": 0.0,
+      "value": 24.0
+    },
+    {
+      "label": "Mamo-EasyLP (642)",
+      "baseline": 0.0,
+      "value": 79.0
+    },
+    {
+      "label": "NL4Opt (228)",
+      "baseline": 0.0,
+      "value": 64.0
+    },
+    {
+      "label": "All-6 Weighted Avg (1383)",
+      "baseline": 0.1,
+      "value": 61.8
+    },
+    {
+      "label": "All-6 Unweighted Avg",
+      "baseline": 0.1,
+      "value": 47.3
+    },
+    {
+      "label": "3-Hard Weighted vs API-Hinted Base (diagnostic)",
+      "baseline": 9.6,
+      "value": 41.9
+    },
+    {
+      "label": "All-6 Weighted vs API-Hinted Base (diagnostic)",
+      "baseline": 32.9,
+      "value": 61.8
+    }
+  ]
+}
